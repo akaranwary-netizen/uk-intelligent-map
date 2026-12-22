@@ -139,6 +139,31 @@ async function upstream(name,url,options={},cacheFor=0,kind='json'){
 // Shared national fixed-camera feed; no user GPS coordinates leave INTONE for this request.
 const CAMERA_QUERY='[out:json][timeout:35];area["ISO3166-1"="GB"]["boundary"="administrative"]["admin_level"="2"]->.uk;node["highway"="speed_camera"](area.uk);out body;';
 let cameraCache=null,cameraPending=null,cameraRetryAt=0;
+// Openly licensed OSM snapshot fallback, served through the same free INTONE API.
+const CAMERA_LICENSE={attribution:'© OpenStreetMap contributors',license:'ODbL 1.0',licenseUrl:'https://opendatacommons.org/licenses/odbl/1-0/',copyrightUrl:'https://www.openstreetmap.org/copyright'};
+function csvRows(text){
+ const rows=[];let row=[],field='',quoted=false;
+ for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++}else if(c==='"')quoted=false;else field+=c;}
+ else if(c==='"'&&!field)quoted=true;else if(c===','){row.push(field);field=''}else if(c==='\n'){row.push(field.replace(/\r$/,''));rows.push(row);row=[];field=''}else field+=c;
+ if(rows.length>20001||field.length>10000)throw Error('Invalid camera CSV');}
+ if(quoted)throw Error('Invalid camera CSV');if(field||row.length){row.push(field.replace(/\r$/,''));rows.push(row)}return rows;
+}
+async function cameraSnapshot(){
+ const response=await fetch('https://speedcams.world/downloads/gb/gb-all.csv',{headers:{'Accept':'text/csv','User-Agent':'INTONE Map/1.0 (https://uk-intelligent-mapai.onrender.com/)'},redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error('Snapshot unavailable');
+ const raw=await response.text();if(raw.length>2e6)throw Error('Snapshot too large');
+ const rows=csvRows(raw.replace(/^\uFEFF/,'')),header=rows.shift()||[],col=Object.fromEntries(header.map((x,i)=>[x.trim().toLowerCase(),i]));
+ if(!['id','latitude','longitude','type','maxspeed','unit','country_code'].every(k=>Number.isInteger(col[k])))throw Error('Unexpected snapshot columns');
+ const unique=new Map();
+ for(const row of rows){const lat=Number(row[col.latitude]),lon=Number(row[col.longitude]),type=String(row[col.type]||'').toLowerCase(),country=String(row[col.country_code]||'').toUpperCase(),id=Number(String(row[col.id]||'').match(/\d+$/)?.[0]);
+  if(!Number.isSafeInteger(id)||id<=0||!Number.isFinite(lat)||!Number.isFinite(lon)||lat<49||lat>61||lon< -9||lon>3||!['GB','UK'].includes(country)||/mobile|red.light|traffic.signal/.test(type))continue;
+  const max=String(row[col.maxspeed]||'').trim(),unit=String(row[col.unit]||'').toLowerCase().trim();const maxspeed=/^\d{1,3}$/.test(max)?max+(unit==='mph'?' mph':' km/h'):undefined;
+  unique.set(id,{type:'node',id,lat,lon,tags:{highway:'speed_camera',maxspeed}});
+ }
+ if(unique.size<100||unique.size>20000)throw Error('Unexpected snapshot count');
+ return {elements:[...unique.values()],fetchedAt:Date.now(),source:'SpeedCams.world OSM snapshot',snapshot:true,sourceUrl:'https://speedcams.world/download/united-kingdom',...CAMERA_LICENSE};
+}
+
 async function cameraFeed(req,res){
  if(req.method!=='GET')return json(res,405,{error:'Use GET.'});
  if(!sameSite(req))return json(res,403,{error:'Open INTONE Map.'});
@@ -152,8 +177,8 @@ async function cameraFeed(req,res){
    const payload=await response.json();if(payload.remark||!Array.isArray(payload.elements))throw Error('Incomplete camera feed');
    const elements=payload.elements.filter(x=>x.type==='node'&&x.tags?.highway==='speed_camera'&&Number.isSafeInteger(x.id)&&Number.isFinite(x.lat)&&Number.isFinite(x.lon)&&x.lat>=49&&x.lat<=61&&x.lon>=-9&&x.lon<=3).map(x=>({type:'node',id:x.id,lat:x.lat,lon:x.lon,tags:{highway:'speed_camera',maxspeed:typeof x.tags.maxspeed==='string'?x.tags.maxspeed.slice(0,40):undefined,direction:typeof x.tags.direction==='string'?x.tags.direction.slice(0,40):undefined}}));
    if(!elements.length||elements.length>20000)throw Error('Unexpected camera feed count');
-   cameraCache={elements,fetchedAt:Date.now()};cameraRetryAt=0;
-  }catch(error){cameraRetryAt=Date.now()+1800000;console.warn('Camera API refresh failed:',error.message.slice(0,90))}finally{cameraPending=null}})();
+   cameraCache={elements,fetchedAt:Date.now(),source:'OpenStreetMap via Overpass',snapshot:false,...CAMERA_LICENSE};cameraRetryAt=0;
+  }catch(error){cameraRetryAt=Date.now()+1800000;console.warn('Camera API refresh failed:',error.message.slice(0,90));if(!cameraCache||Date.now()-cameraCache.fetchedAt>86400000){try{cameraCache=await cameraSnapshot();cameraRetryAt=0}catch(_){console.warn('Open camera snapshot unavailable')}}}finally{cameraPending=null}})();
  }
  if(cameraPending)await cameraPending;
  if(cameraCache&&Date.now()-cameraCache.fetchedAt<maxAge)return json(res,200,{...cameraCache,stale:Date.now()-cameraCache.fetchedAt>=86400000});
@@ -210,7 +235,7 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/web-search')return req.method==='POST'?await webSearch(req,res):json(res,405,{error:'Use POST.'});
     if(url.pathname==='/live-token') return req.method==='POST'?await liveToken(req,res):json(res,405,{error:'Use POST to start voice.'});
     if(req.method!=='GET' && req.method!=='HEAD') return json(res,405,{error:'Method not allowed'});
-    if(url.pathname==='/health') return json(res,200,{ok:true,geminiConfigured:!!key,model,voiceProtocol:'v1beta',release:'intone-secure-drive-2',searchModel:'gemini-2.5-flash-lite',searchEnabled});
+    if(url.pathname==='/health') return json(res,200,{ok:true,geminiConfigured:!!key,model,voiceProtocol:'v1beta',release:'intone-secure-drive-3',searchModel:'gemini-2.5-flash-lite',searchEnabled});
     if(url.pathname==='/config.js'){
       const config={tomtomConfigured:!!process.env.TOMTOM_API_KEY,airlabsConfigured:!!process.env.AIRLABS_API_KEY};
       res.writeHead(200,{'Content-Type':mime['.js'],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
