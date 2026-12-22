@@ -200,6 +200,8 @@
   async function runTool(name,args){
     const nav=window.IntoneNavigation;
     if(name==='web_search')return webSearch(args.query);
+    if(name==='get_selected_train')return window.IntoneRail?.selected()||{ok:false,error:'Rail tracker unavailable'};
+    if(name==='search_trains')return window.IntoneRail?await window.IntoneRail.search(args.query):{ok:false,error:'Rail tracker unavailable'};
     if(name==='get_selected_flight')return window.IntoneFlight?.selected()||{ok:false,error:'Flight tracker unavailable'};
     if(name==='flight_view')return window.IntoneFlight?.action(args.action)||{ok:false,error:'Flight tracker unavailable'};
     if(name==='get_journey')return nav?.journey()||{ok:false,error:'Navigation unavailable'};
@@ -218,7 +220,7 @@
     if(name==='set_layer'){
       const b=$(`.layers button[data-layer="${String(args.layer||'').replace(/[^a-z]/g,'')}"]`);
       if(!b||b.disabled)return {ok:false,error:'This layer has no verified provider yet.'};
-      const wanted=args.enabled!==false;if(args.layer==='speed'&&window.IntoneSpeedCameras)return {ok:true,layer:'speed',...window.IntoneSpeedCameras.setEnabled(wanted)};if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
+      const wanted=args.enabled!==false;if(args.layer==='trains'&&window.IntoneRail)return await window.IntoneRail.setEnabled(wanted);if(args.layer==='speed'&&window.IntoneSpeedCameras)return {ok:true,layer:'speed',...window.IntoneSpeedCameras.setEnabled(wanted)};if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
     }
     if(name==='set_mode'){
       if(args.mode==='nav'&&window.IntoneFlight?.isFollowing())return window.IntoneFlight.action('exit');
