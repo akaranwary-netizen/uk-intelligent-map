@@ -33,3 +33,52 @@ body.navigating .cesium-viewer-bottom{bottom:112px!important}
 @keyframes intonePulse{50%{box-shadow:0 0 25px #43baf188;transform:scale(1.045)}}@keyframes intoneBar{to{height:12px;background:var(--accent)}}
 @media(prefers-reduced-motion:reduce){#geminiLive .gl-orb,#geminiLive .gl-bars i{animation:none!important}}
 @media(max-width:375px){.nav-bottom{padding-left:7px;padding-right:7px;gap:4px}.nav-bottom div b{font-size:20px}.nav-bottom div span{font-size:11px}.nav-bottom #overviewNav{padding:6px}.nav-bottom #navAI{min-width:40px}}
+
+/* INTONE Drive — original instrument-panel layout. */
+.nav-pos{width:52px;height:52px;pointer-events:none}
+.nav-cone{inset:0;position:absolute;width:52px;height:52px;border:0;background:var(--accent,#62caff);opacity:.13;clip-path:polygon(50% 0,98% 100%,50% 76%,2% 100%);transform:none;filter:none}
+.nav-dot{inset:5px;position:absolute;width:42px;height:42px;transform:none;border:0;border-radius:0;background:#fff;clip-path:polygon(50% 0,100% 93%,50% 75%,0 93%);box-shadow:none}
+.nav-dot:after{content:"";position:absolute;inset:4px;background:#138ac3;clip-path:polygon(50% 0,100% 93%,50% 75%,0 93%)}
+.turn-card{left:10px;right:10px;top:max(9px,env(safe-area-inset-top));border:1px solid var(--line);border-radius:18px;min-height:0;padding:0;overflow:hidden;display:none;box-shadow:var(--elevation)}
+.turn-card.show{display:block}
+.drive-maneuver{display:flex;align-items:center;gap:13px;padding:14px 15px 12px}
+.turn-card .drive-maneuver i{display:grid;place-items:center;width:66px;height:66px;border-radius:16px;background:#08699e;color:white;font-size:54px;line-height:1;font-weight:800;flex:0 0 66px}
+.drive-instruction{flex:1;min-width:0}
+.drive-distance{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+.turn-card strong{font-size:29px;font-weight:760;line-height:1.08;letter-spacing:-.8px}
+.turn-card b{font-size:17px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow:hidden}
+.road-chip{font-size:13px;font-weight:800;line-height:1.2;letter-spacing:.3px;border-radius:5px;padding:4px 7px;display:inline-block;color:#203347;background:#e6edf1;border:1px solid #8fa6b6;flex:none}
+.road-chip[data-kind=motorway]{background:#134991;color:#fff;border-color:#a9d4ff}
+.road-chip[data-kind=a-road]{background:#176348;color:#ffe384;border-color:#bbdfc4}
+.road-chip[hidden],.drive-next[hidden],.drive-street[hidden]{display:none!important}
+.drive-next{display:flex;align-items:center;gap:9px;padding:8px 13px;background:var(--panel);border-top:1px solid var(--line)}
+.drive-next>span:first-child{color:var(--accent);font-size:23px;font-weight:800;line-height:1}
+.drive-next small{margin:0;font-size:13px;color:var(--ink);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-bottom{left:10px;right:10px;bottom:max(10px,env(safe-area-inset-bottom));display:none;flex-direction:column;align-items:stretch;gap:8px;border:1px solid var(--line);border-radius:19px;min-height:0;padding:11px 12px;box-shadow:var(--elevation)}
+.nav-bottom.show{display:flex}
+.nav-bottom .drive-trip{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none}
+.nav-bottom .drive-arrival{display:flex;flex-direction:column;flex:none;gap:2px}
+.nav-bottom .drive-arrival small{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted)}
+.nav-bottom .drive-arrival b{font-size:31px;font-weight:780;line-height:1.03;letter-spacing:-1px}
+.nav-bottom .drive-stats{display:flex;flex:none;align-items:flex-end;flex-direction:column;gap:3px}
+.nav-bottom .drive-stats span{font-size:14px;font-weight:700;color:var(--ink)}
+.nav-bottom .drive-stats span+span{font-size:12px;color:var(--muted)}
+.nav-bottom .drive-actions{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:7px;flex:none}
+.nav-bottom .drive-actions button,.nav-bottom .drive-actions #endNav,.nav-bottom .drive-actions #overviewNav,.nav-bottom .drive-actions #navAI{width:100%;height:40px;min-height:40px;min-width:0;font-size:13px;white-space:nowrap;border-radius:10px;font-weight:700;padding:6px 9px}
+.nav-bottom .drive-actions #endNav{color:var(--ink);border-color:var(--line)}
+.nav-bottom .drive-actions #navAI{background:#087fc3;color:#fff}
+.drive-speed,.drive-voice,.drive-street{display:none;position:fixed;z-index:10029;color:var(--ink);background:var(--glass);border:1px solid var(--line);box-shadow:var(--elevation)}
+body.navigating .drive-speed{display:flex;flex-direction:column;align-items:center;justify-content:center;left:12px;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 144px);width:70px;height:72px;border-radius:18px}
+.drive-speed strong{font-size:30px;line-height:1.05;font-variant-numeric:tabular-nums}.drive-speed small{font-size:11px;color:var(--muted);font-weight:650}
+body.navigating .drive-voice{display:block;right:12px;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 144px);min-height:44px;padding:8px 12px;border-radius:13px;font-size:12px;font-weight:700}
+.drive-voice[aria-pressed=false]{color:var(--muted)}
+body.navigating .drive-street:not([hidden]){display:block;bottom:calc(max(10px,env(safe-area-inset-bottom)) + 147px);left:50%;transform:translateX(-50%);max-width:calc(100% - 184px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:8px 10px;border-radius:10px;font-weight:650;font-size:13px}
+.drive-turn-pin{position:relative;display:grid;place-items:center;width:36px;height:36px;border:2px solid white;border-radius:10px;color:#fff;background:#08699e;font-size:25px;font-weight:bold;box-shadow:0 3px 9px #0005}
+.drive-turn-pin .road-chip{position:absolute;top:39px;font-size:11px}
+body.navigating .right{top:calc(max(9px,env(safe-area-inset-top)) + 166px)!important}
+body.navigating .recenter-nav{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 222px)}
+body.navigating .traffic-offer{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 224px)}
+body.navigating #geminiLive{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 286px)}
+body.navigating .maplibregl-ctrl-bottom-right{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 139px);right:92px}
+@media(max-width:360px){.drive-maneuver{padding:10px;gap:9px}.turn-card .drive-maneuver i{width:54px;height:54px;flex-basis:54px;font-size:44px}.turn-card strong{font-size:25px}.turn-card b{font-size:15px}.nav-bottom .drive-actions{gap:5px}.nav-bottom .drive-actions button{font-size:12px}.drive-speed strong{font-size:27px}}
+@media(max-height:550px) and (orientation:landscape){.turn-card{right:48%;top:7px}.nav-bottom{left:57%;bottom:8px}.drive-speed{bottom:12px!important}.drive-voice{bottom:145px!important}.drive-street{display:none!important}body.navigating #geminiLive{bottom:150px;left:27%}body.navigating .right{top:14px!important}}
