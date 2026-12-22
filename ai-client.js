@@ -216,7 +216,7 @@
     if(name==='set_layer'){
       const b=$(`.layers button[data-layer="${String(args.layer||'').replace(/[^a-z]/g,'')}"]`);
       if(!b)return {ok:false};
-      const wanted=args.enabled!==false;if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
+      const wanted=args.enabled!==false;if(args.layer==='speed'&&window.IntoneSpeedCameras)return {ok:true,layer:'speed',...window.IntoneSpeedCameras.setEnabled(wanted)};if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
     }
     if(name==='set_mode'){
       const mode=args.mode==='3d'?'3d':'nav',b=$(`.mode[data-mode="${mode}"]`);
