@@ -107,7 +107,7 @@ const number=(s,min,max)=>typeof s==='string'&&/^-?\d+(?:\.\d+)?$/.test(s)&&Numb
 function coordinate(s){const a=String(s||'').split(',');return a.length===2&&number(a[0],49,61)&&number(a[1],-9,3);}
 function readBody(req,max){return new Promise((resolve,reject)=>{let size=0,parts=[],bad=false;req.on('data',c=>{size+=c.length;if(size>max){bad=true;parts=[]}else if(!bad)parts.push(c)});req.on('end',()=>{if(bad)return reject(Error('body too large'));try{resolve(JSON.parse(Buffer.concat(parts).toString('utf8')))}catch(e){reject(e)}});req.on('error',reject);});}
 function cleanQuery(s){return String(s||'').trim().slice(0,160);}
-function cachePut(k,v){while(cached.size>=250)cached.delete(cached.keys().next().value);cached.set(k,v);}
+function cachePut(k,v){while(cached.size>=100)cached.delete(cached.keys().next().value);cached.set(k,v);}
 async function upstream(name,url,options={},cacheFor=0,kind='json'){
  const provider=PROVIDERS[name];if(!provider?.key)return {status:503,error:'Provider not configured.'};
  const cacheKey=name+':'+url.pathname+'?'+[...url.searchParams].filter(([k])=>k!=='key'&&k!=='api_key').map(([k,v])=>k+'='+v).join('&');
@@ -121,7 +121,7 @@ async function upstream(name,url,options={},cacheFor=0,kind='json'){
   let result;
   if(kind==='image'){
    const type=response.headers.get('content-type')||'';if(!/^image\/(png|jpeg|webp)/i.test(type))return {status:502,error:'Invalid traffic response.'};
-   const body=Buffer.from(await response.arrayBuffer());if(body.length>2e6)return {status:502,error:'Traffic tile too large.'};
+   const body=Buffer.from(await response.arrayBuffer());if(body.length>1e6)return {status:502,error:'Traffic tile too large.'};
    result={status:200,type,body};
   }else{
    const data=await response.json();if(data.error)return {status:502,error:'Provider returned an error.'};
