@@ -12,9 +12,9 @@
     if($('#gemini-live-css'))return;
     const s=document.createElement('style');s.id='gemini-live-css';
     s.textContent=`
-      #geminiLive{position:absolute;z-index:78;left:50%;bottom:max(92px,calc(env(safe-area-inset-bottom) + 76px));transform:translate(-50%,18px);width:min(92vw,430px);opacity:0;pointer-events:none;transition:.22s}
+      #geminiLive{position:absolute;z-index:10040;left:50%;bottom:max(92px,calc(env(safe-area-inset-bottom) + 76px));transform:translate(-50%,18px);width:min(92vw,430px);opacity:0;pointer-events:none;transition:.22s}
       #geminiLive.show{opacity:1;transform:translate(-50%,0);pointer-events:auto}
-      .gl-card{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:24px;border:1px solid rgba(216,255,47,.28);background:rgba(5,11,12,.84);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:0 18px 45px #0008}
+      body.navigating #geminiLive{bottom:max(185px,calc(env(safe-area-inset-bottom) + 170px))}.gl-sources{display:none;background:#07111f;padding:10px;border-radius:12px;max-height:130px;overflow:auto;color:white}.gl-sources.show{display:block}.gl-sources a{display:block;color:#8dd8ff;font-size:12px;margin:4px 0}.gl-card{display:flex;align-items:center;gap:11px;padding:11px 12px;border-radius:24px;border:1px solid rgba(216,255,47,.28);background:rgba(5,11,12,.84);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);box-shadow:0 18px 45px #0008}
       .gl-orb{width:57px;height:57px;flex:0 0 57px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 28%,#efff9c,#d8ff2f 32%,#83a90e 65%,#132006);box-shadow:0 0 28px #d8ff2f44}
       .gl-orb svg{width:25px;height:25px;fill:#071007}.gl-orb.listening{animation:glPulse 1.15s infinite}.gl-orb.speaking{box-shadow:0 0 42px #4fcaff88}.gl-orb.connecting{animation:glSpin 1s linear infinite}
       @keyframes glPulse{50%{transform:scale(1.09);box-shadow:0 0 48px #d8ff2f99}}@keyframes glSpin{to{transform:rotate(360deg)}}
@@ -27,7 +27,7 @@
 
   function build(){
     const w=document.createElement('div');w.id='geminiLive';
-    w.innerHTML=`<div class="gl-card"><div class="gl-orb" id="glOrb"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21H8v2h8v-2h-3v-3.08A7 7 0 0 0 19 11h-2Z"/></svg></div><div class="gl-copy"><b id="glStatus">Connecting…</b><span id="glText">Starting Gemini Live</span><div class="gl-bars">${'<i></i>'.repeat(5)}</div></div><button class="gl-stop" type="button">Stop</button><button class="gl-close" type="button">×</button></div>`;
+    w.innerHTML=`<div class="gl-card"><div class="gl-orb" id="glOrb"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21H8v2h8v-2h-3v-3.08A7 7 0 0 0 19 11h-2Z"/></svg></div><div class="gl-copy"><b id="glStatus">Connecting…</b><span id="glText">Starting Gemini Live</span><div class="gl-bars">${'<i></i>'.repeat(5)}</div></div><button class="gl-stop" type="button">Stop</button><button class="gl-close" type="button">×</button></div><div id="glSources" class="gl-sources"></div>`;
     $('#app').appendChild(w);
     w.querySelector('.gl-stop').onclick=stop;
     w.querySelector('.gl-close').onclick=stop;
@@ -52,7 +52,7 @@
   async function start(){
     if(active||connecting)return;
     const id=++generation;
-    connecting=true;ui.wrap.classList.add('show');
+    connecting=true;ui.wrap.classList.add('show');$('#glSources')?.classList.remove('show');
     state('connecting','Connecting…','Allow microphone access');
     connectionTimer=setTimeout(()=>{if(id===generation)fail('Connection timed out. Tap Ask AI to retry.')},35000);
     try {
@@ -102,14 +102,15 @@
 
   async function handleMessage(message){
     if(message.toolCall){
-      const responses=[];
+      const turnGeneration=generation;const responses=[];
       for(const fc of message.toolCall.functionCalls||[]){
+        if(turnGeneration!==generation)return;
         let result;
         try{result=await runTool(fc.name,fc.args||{})}
         catch(e){result={ok:false,error:e.message}}
         responses.push({name:fc.name,id:fc.id,response:{result}});
       }
-      send({toolResponse:{functionResponses:responses}});
+      if(turnGeneration===generation)send({toolResponse:{functionResponses:responses}});
     }
 
     const sc=message.serverContent;
@@ -183,20 +184,52 @@
     playing.clear();nextPlay=outputCtx?.currentTime||0;
   }
 
+  async function webSearch(query){
+    const q=String(query||'').trim().slice(0,500);if(!q)return {ok:false,error:'No search question.'};
+    const response=await fetch('/web-search',{method:'POST',headers:{'Content-Type':'application/json','X-Intone-Client':'voice'},body:JSON.stringify({query:q})});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok||!result.ok)return {ok:false,error:result.error||'Search unavailable'};
+    const box=$('#glSources');if(box){
+      box.replaceChildren();const label=document.createElement('b');label.textContent='Google Search sources';box.append(label);
+      for(const s of result.sources||[]){try{const u=new URL(s.url);if(u.protocol!=='https:')continue;const a=document.createElement('a');a.textContent=s.title;a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';box.append(a)}catch(_){}}
+      if(result.searchSuggestions){const f=document.createElement('iframe');f.title='Google search suggestions';f.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox');f.style.cssText='display:block;width:100%;height:65px;border:0;background:white';f.srcdoc=result.searchSuggestions;box.append(f);}
+      box.classList.add('show');
+    }
+    return {ok:true,answer:result.answer,sources:result.sources?.map(x=>x.title),checkedAt:result.checkedAt};
+  }
   async function runTool(name,args){
+    const nav=window.IntoneNavigation;
+    if(name==='web_search')return webSearch(args.query);
+    if(name==='get_journey')return nav?.journey()||{ok:false,error:'Navigation unavailable'};
+    if(name==='find_shortcut')return nav?await nav.shortcut(args):{ok:false,error:'Navigation unavailable'};
+    if(name==='choose_route')return nav?await nav.select(args.option):{ok:false,error:'Navigation unavailable'};
+    if(name==='navigation_action')return nav?.action(args.action)||{ok:false,error:'Navigation unavailable'};
+    if(name==='set_traffic_monitor')return nav?.monitor(args.enabled)||{ok:false,error:'Navigation unavailable'};
+    if(name==='map_view'){
+      if(typeof map==='undefined')return {ok:false,error:'Map unavailable'};
+      if(args.view==='flat')map.easeTo({pitch:0});
+      else if(args.view==='tilted')map.easeTo({pitch:45});
+      else if(args.view==='north_up')map.easeTo({bearing:0});
+      else return {ok:false,error:'Unknown view'};
+      return {ok:true};
+    }
     if(name==='set_layer'){
       const b=$(`.layers button[data-layer="${String(args.layer||'').replace(/[^a-z]/g,'')}"]`);
       if(!b)return {ok:false};
-      const wanted=args.enabled!==false;if(b.classList.contains('on')!==wanted)b.click();return {ok:true};
+      const wanted=args.enabled!==false;if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
     }
     if(name==='set_mode'){
       const mode=args.mode==='3d'?'3d':'nav',b=$(`.mode[data-mode="${mode}"]`);
       if(b&&!b.classList.contains('active'))b.click();return {ok:!!b};
     }
-    if(name==='locate'){$('#locate')?.click();return {ok:true}}
+    if(name==='locate')return nav?await nav.location():{ok:false,error:'Location unavailable'};
     if(name==='zoom'){(args.direction==='out'?$('#zoomOut'):$('#zoomIn'))?.click();return {ok:true}}
-    if(name==='search_place')return search(args.query,false);
-    if(name==='navigate')return search(args.destination,true);
+    if(name==='search_place'){
+      const results=nav?await nav.search(args.query):[];if(!results.length)return {ok:false,error:'No matching place'};
+      const h=results[0];if(typeof map!=='undefined'&&h.position)map.flyTo({center:[h.position.lon,h.position.lat],zoom:13.5,duration:1000});
+      return {ok:true,results:results.map(({name,address})=>({name,address})),shown:h.name};
+    }
+    if(name==='navigate')return nav?await nav.navigate(args.destination):{ok:false,error:'Navigation unavailable'};
     return {ok:false};
   }
 
@@ -232,5 +265,5 @@
   if(ask)ask.onclick=e=>{e.preventDefault();start()};
   if(mic)mic.onclick=e=>{e.preventDefault();start()};
   window.addEventListener('pagehide',stop);
-  window.UKMapAI={start,stop};
+  window.UKMapAI={start,stop,isActive:()=>active||connecting};
 })();
