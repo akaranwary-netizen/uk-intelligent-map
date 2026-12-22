@@ -1,5 +1,6 @@
 (()=>{
   if(typeof map==='undefined')return;
+  let driveVisibility=new Map();
   const key=window.APP_CONFIG?.TOMTOM_API_KEY||'';
   const palettes={
     day:{land:'#e9e9e2',urban:'#dfdfd8',water:'#a8cbdc',park:'#bfd6b6',forest:'#b2cba9',building:'#c6c5bd',extrusion:'#d0cec6',road:'#ffffff',major:'#f9f0d8',motorway:'#f6d79d',casing:'#c3c5bd',rail:'#8b918a',text:'#263b44',muted:'#52636b',halo:'#f5f5ee',shade:'#67756c'},
@@ -64,8 +65,17 @@
       map.addLayer({id:'intone-building-depth',type:'fill-extrusion',source:building.source,'source-layer':building['source-layer'],minzoom:15,filter:['all',['!=',['get','hide_3d'],true],['>',height,0]],paint:{'fill-extrusion-color':palettes[currentTheme()].extrusion,'fill-extrusion-height':['interpolate',['linear'],['zoom'],15,0,16,height],'fill-extrusion-base':['interpolate',['linear'],['zoom'],15,0,16,base],'fill-extrusion-opacity':.88}},layers.find(l=>l.type==='symbol')?.id);
     }catch(e){console.warn('3D building detail unavailable:',e.message)}
   }
+  function syncDriving(){
+    const driving=document.body.classList.contains('navigating');
+    for(const l of map.getStyle()?.layers||[]){
+      if(l.type!=='fill-extrusion'||!(/building/i.test(l.id+' '+l['source-layer'])||l.id==='intone-building-depth'))continue;
+      if(driving&&!driveVisibility.has(l.id)){driveVisibility.set(l.id,map.getLayoutProperty(l.id,'visibility')||'visible');map.setLayoutProperty(l.id,'visibility','none')}
+      else if(!driving&&driveVisibility.has(l.id)){map.setLayoutProperty(l.id,'visibility',driveVisibility.get(l.id));driveVisibility.delete(l.id)}
+    }
+  }
+  new MutationObserver(()=>{if(ready)try{syncDriving()}catch(_){} }).observe(document.body,{attributes:true,attributeFilter:['class']});
   function styleReady(){
-    try{installBuildings();baseLayers=(map.getStyle()?.layers||[]).slice();ready=true;apply(true);window.dispatchEvent(new Event('uk-map-theme-ready'));}catch(e){console.warn('Map theme unavailable:',e.message)}
+    try{installBuildings();baseLayers=(map.getStyle()?.layers||[]).slice();ready=true;driveVisibility.clear();apply(true);syncDriving();window.dispatchEvent(new Event('uk-map-theme-ready'));}catch(e){console.warn('Map theme unavailable:',e.message)}
   }
   button?.addEventListener('click',()=>{
     preference=preference==='auto'?'day':preference==='day'?'night':'auto';
