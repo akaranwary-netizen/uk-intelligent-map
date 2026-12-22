@@ -26,6 +26,11 @@ function updateSpeed(){const speed=pos&&Date.now()-pos.at<7000&&pos.accuracy<=35
 function resetCamera(){cameraPos=null;cameraBearing=null;cameraZoom=null;cameraAt=0}
 function clearTurnMarker(){turnMark?.remove();turnMark=null;turnMarkerKey=''}
 function clearVoice(){spoken.clear();voiceRoute=null;if(voiceUtterance&&window.speechSynthesis?.speaking)window.speechSynthesis.cancel();voiceUtterance=null}
+function speakCamera(msg){
+ if(!voiceEnabled||!window.speechSynthesis||!window.SpeechSynthesisUtterance||window.UKMapAI?.isActive?.()||document.hidden||window.speechSynthesis.speaking||window.speechSynthesis.pending)return false;
+ try{const u=new SpeechSynthesisUtterance(msg);u.lang='en-GB';u.rate=1.03;voiceUtterance=u;u.onend=u.onerror=()=>{if(voiceUtterance===u)voiceUtterance=null};window.speechSynthesis.speak(u);return true}catch(_){return false}
+}
+function cameraUpdate(pr){try{window.IntoneSpeedCameras?.update(pos,pr,rt,pts(),speakCamera)}catch(_){}}
 function speakTurn(i,meters){
  if(!voiceEnabled||!window.speechSynthesis||!window.SpeechSynthesisUtterance||window.UKMapAI?.isActive?.()||document.hidden||!i||pos.accuracy>35)return;
  if(voiceRoute!==rt){spoken.clear();voiceRoute=rt}
@@ -70,7 +75,7 @@ function gps(p){
  let h=finite(c.heading)&&c.heading>=0?c.heading:null;
  if(h===null&&old&&old.accuracy<=35&&n.accuracy<=35&&d(old,n)>Math.max(8,Math.min(20,n.accuracy))&&(n.speed===null||n.speed>1.5))h=bearing(old,n);
  if(h!==null&&n.accuracy<=35&&(!active||n.speed===null||n.speed>1.5))head=(head+turnAngle(head,h)*.7+360)%360;
- pos=n;try{paintPos()}catch(_){}if(active){updateSpeed();if(pos.accuracy<=100){const g=guidance();if(!overview)follow(false,g?.progress,g?.meters);reroute();trafficCheck()}}
+ pos=n;try{paintPos()}catch(_){}if(active){updateSpeed();if(pos.accuracy<=100){const g=guidance();cameraUpdate(g?.progress);if(!overview)follow(false,g?.progress,g?.meters);reroute();trafficCheck()}else cameraUpdate(null)}
 }
 navigator.geolocation?.watchPosition(gps,()=>{if(active)$('#speedValue').textContent='—'},{enableHighAccuracy:true,maximumAge:800,timeout:15000});
 setInterval(()=>{if(active)updateSpeed()},1000);
@@ -184,8 +189,8 @@ function guidance(){
  return {progress:pr,meters};
 }
 async function reroute(){if(!dest||busy||Date.now()-lastReroute<30000||!pos||pos.accuracy>70)return;let p=progress();if(p.d<Math.max(65,pos.accuracy*1.5))return;lastReroute=Date.now();const version=epoch,origin={...pos},target={...dest};busy=true;try{const routes=await requestRoutes(origin,target);if(version!==epoch||!active)return;setChoices(routes,origin,null);rt=choices[0];lastTraffic=Date.now();hideOffer();draw(false);guidance()}catch(e){showError(e)}finally{busy=false}}
-function start(){if(!rt)return false;active=true;lastTraffic=Date.now();resetCamera();clearVoice();$('#routePreview').classList.remove('show');$('#turnCard').classList.add('show');$('#navBottom').classList.add('show');document.body.classList.add('navigating');updateSpeed();const g=guidance();follow(true,g?.progress,g?.meters);return true}
-function end(){epoch++;clearTurnMarker();clearVoice();resetCamera();$('#currentRoad').hidden=true;active=false;overview=false;rt=dest=null;choices=[];choiceOrigin=null;baseline=null;navName='';hideOffer();$('#routePreview').classList.remove('show');$('#turnCard').classList.remove('show');$('#navBottom').classList.remove('show');$('#recenterNav').classList.remove('show');document.body.classList.remove('navigating');try{if(map.getLayer('nav-route'))map.removeLayer('nav-route');if(map.getLayer('nav-route-outline'))map.removeLayer('nav-route-outline');if(map.getSource('nav-route'))map.removeSource('nav-route')}catch(e){}dmark?.remove();dmark=null}
+function start(){if(!rt)return false;window.IntoneSpeedCameras?.reset();active=true;lastTraffic=Date.now();resetCamera();clearVoice();$('#routePreview').classList.remove('show');$('#turnCard').classList.add('show');$('#navBottom').classList.add('show');document.body.classList.add('navigating');updateSpeed();const g=guidance();cameraUpdate(g?.progress);follow(true,g?.progress,g?.meters);return true}
+function end(){window.IntoneSpeedCameras?.reset();epoch++;clearTurnMarker();clearVoice();resetCamera();$('#currentRoad').hidden=true;active=false;overview=false;rt=dest=null;choices=[];choiceOrigin=null;baseline=null;navName='';hideOffer();$('#routePreview').classList.remove('show');$('#turnCard').classList.remove('show');$('#navBottom').classList.remove('show');$('#recenterNav').classList.remove('show');document.body.classList.remove('navigating');try{if(map.getLayer('nav-route'))map.removeLayer('nav-route');if(map.getLayer('nav-route-outline'))map.removeLayer('nav-route-outline');if(map.getSource('nav-route'))map.removeSource('nav-route')}catch(e){}dmark?.remove();dmark=null}
 function overviewRoute(){if(!rt)return;overview=true;resetCamera();let c=pts(),b=c.reduce((x,p)=>x.extend(p),new maplibregl.LngLatBounds(c[0],c[0]));map.fitBounds(b,{padding:{top:150,bottom:190,left:45,right:45},maxZoom:16,duration:700});$('#recenterNav').classList.add('show')}
 if(search){search.placeholder='Where to? Postcode, address or place';search.autocomplete='off';search.closest('.search')?.classList.add('nav-search-visible');search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(typeahead,170)});search.addEventListener('keydown',async e=>{if(e.key==='Enter'){e.preventDefault();e.stopImmediatePropagation();try{let a=await find(search.value,1);if(a[0])await choose(a[0])}catch(x){showError(x)}}},true)}
 $('#startNav').onclick=start;$('#endNav').onclick=end;$('#closePreview').onclick=end;$('#overviewNav').onclick=overviewRoute;$('#recenterNav').onclick=()=>{const g=guidance();follow(true,g?.progress,g?.meters)};$('#voiceNav').onclick=()=>{voiceEnabled=!voiceEnabled;$('#voiceNav').textContent=voiceEnabled?'Voice on':'Voice off';$('#voiceNav').setAttribute('aria-pressed',String(voiceEnabled));$('#voiceNav').setAttribute('aria-label',voiceEnabled?'Mute spoken directions':'Enable spoken directions');if(!voiceEnabled&&voiceUtterance){window.speechSynthesis?.cancel();voiceUtterance=null}};$('#navAI').onclick=()=>window.UKMapAI?.start();$('#acceptShortcut').onclick=()=>selectOption(1).catch(showError);$('#dismissShortcut').onclick=hideOffer;
