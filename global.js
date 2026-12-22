@@ -10,6 +10,43 @@ const layers={
  weather:{label:'Weather',colour:'#b5dc8a',title:'City weather'},
  flights:{label:'Flights',colour:'#b0a8ff',title:'Commercial flight snapshot'}
 };
+const globalCities=[
+ ['london','London',51.5074,-0.1278],['gloucester','Gloucester',51.8642,-2.2382],['birmingham','Birmingham',52.4862,-1.8904],['edinburgh','Edinburgh',55.9533,-3.1883],
+ ['paris','Paris',48.8566,2.3522],['new-york','New York',40.7128,-74.006],['erbil','Erbil',36.1911,44.0092],['dubai','Dubai',25.2048,55.2708],
+ ['tokyo','Tokyo',35.6762,139.6503],['sydney','Sydney',-33.8688,151.2093]
+];
+const textField=(v,n=140)=>String(v??'').slice(0,n);
+const coord=(x,y)=>typeof x==='number'&&typeof y==='number'&&Number.isFinite(x)&&Number.isFinite(y)&&Math.abs(x)<=180&&Math.abs(y)<=90;
+const iso=v=>{const d=new Date(v);return v!=null&&!Number.isNaN(d.getTime())?d.toISOString():null};
+const feedDefs={
+ earthquakes:{url:'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson',ttl:300000,source:'USGS · M2.5+ earthquakes, last 24 hours',kind:'observed reports'},
+ events:{url:'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&category=wildfires,severeStorms,volcanoes,floods&limit=100&days=30',ttl:900000,source:'NASA EONET · open natural events',kind:'reported events'},
+ iss:{url:'https://api.wheretheiss.at/v1/satellites/25544',ttl:60000,source:'Where the ISS at?',kind:'estimated orbital position'},
+ weather:{url:'https://api.open-meteo.com/v1/forecast?latitude='+globalCities.map(c=>c[2]).join(',')+'&longitude='+globalCities.map(c=>c[3]).join(',')+'&current=temperature_2m,wind_speed_10m,weather_code&timezone=GMT',ttl:900000,source:'Open-Meteo · current model estimates',kind:'weather model estimates'}
+};
+
+function cleanFeed(layer,j){
+ if(layer==='earthquakes'){
+   if(!Array.isArray(j.features))throw Error('Invalid earthquake feed');
+   return j.features.filter(f=>f.geometry?.type==='Point'&&coord(f.geometry.coordinates?.[0],f.geometry.coordinates?.[1])).slice(0,180).map(f=>({
+     id:textField(f.id,80),name:textField(f.properties?.place||'Earthquake'),lon:f.geometry.coordinates[0],lat:f.geometry.coordinates[1],time:iso(f.properties?.time),detail:'Magnitude '+(Number.isFinite(f.properties?.mag)?f.properties.mag:'unknown')+(Number.isFinite(f.geometry.coordinates[2])?' · Depth '+Math.round(f.geometry.coordinates[2])+' km':''),value:Number.isFinite(f.properties?.mag)?f.properties.mag:null
+   }));
+ }
+ if(layer==='events'){
+   if(!Array.isArray(j.events))throw Error('Invalid natural events feed');
+   return j.events.slice(0,100).flatMap(e=>{const g=(e.geometry||[]).filter(g=>g.type==='Point'&&coord(g.coordinates?.[0],g.coordinates?.[1])).sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];if(!g)return [];return [{id:textField(e.id,80),name:textField(e.title),lon:g.coordinates[0],lat:g.coordinates[1],time:iso(g.date),detail:textField(e.categories?.map(c=>c.title).join(', ')||'Natural event')}];});
+ }
+ if(layer==='iss'){
+   if(!coord(j.longitude,j.latitude)||!Number.isFinite(j.altitude)||j.altitude<0||j.altitude>1000||!Number.isFinite(j.timestamp))throw Error('Invalid orbital estimate');
+   return [{id:'iss',name:'International Space Station',lon:j.longitude,lat:j.latitude,height:Math.round(j.altitude*1000),time:iso(j.timestamp*1000),detail:'Estimated altitude '+Math.round(j.altitude)+' km'+(Number.isFinite(j.velocity)?' · '+Math.round(j.velocity).toLocaleString('en-GB')+' km/h':'')}];
+ }
+ if(layer==='weather'){
+   if(!Array.isArray(j)||j.length!==globalCities.length)throw Error('Invalid weather model response');
+   return j.flatMap((w,i)=>{const c=globalCities[i],v=w.current;if(!Number.isFinite(v?.temperature_2m)||!Number.isFinite(v?.wind_speed_10m))return [];return [{id:c[0],name:c[1],lon:c[3],lat:c[2],time:iso(v.time&&v.time+'Z'),value:v.temperature_2m,detail:Math.round(v.temperature_2m)+'°C · Wind '+Math.round(v.wind_speed_10m)+' km/h'}]});
+ }
+ return [];
+}
+
 let opened=false,opening=false,viewerGlobal=null,generation=0,timer=null,pausedViewer=null,selectedLayer='earthquakes',night=false,focused='world',renderError=false;
 const data=new Map(),pending=new Map(),shown=new Map();
 let openedAt=0;
@@ -69,15 +106,16 @@ async function refresh(layer=selectedLayer,{force=false}={}){
   data.set(layer,info);if(layer===selectedLayer)drawPanel();return info;
  }
  const old=data.get(layer);
- if(!force&&old?.nextAt>Date.now())return old;
+ if(old?.nextAt>Date.now()){if(selectedLayer===layer)drawPanel();return old;}
  if(pending.has(layer))return pending.get(layer);
  const gen=generation;
  const promise=(async()=>{let info;
   try{
-    const r=await fetch('/global-data?layer='+encodeURIComponent(layer),{signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined});
-    const j=await r.json();if(!r.ok||!j.ok||!Array.isArray(j.rows))throw Error(j.error||'Feed unavailable');
-    info={...j,nextAt:Date.now()+Math.max(60,j.refreshSeconds||300)*1000};
-  }catch(e){info=old?.rows?.length?{...old,stale:true,nextAt:Date.now()+300000}:{ok:false,rows:[],error:String(e.message||'Feed unavailable'),nextAt:Date.now()+300000,source:layers[layer].title}}
+    const def=feedDefs[layer];if(!def)throw Error('Unknown feed');
+    const r=await fetch(def.url,{signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined,credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!r.ok)throw Error('Public feed unavailable ('+r.status+').');const j=await r.json(),rows=cleanFeed(layer,j);
+    info={ok:true,rows,source:def.source,kind:def.kind,checkedAt:new Date().toISOString(),refreshSeconds:def.ttl/1000,nextAt:Date.now()+def.ttl};
+  }catch(e){info=old?.rows?.length?{...old,stale:true,nextAt:Date.now()+300000}:{ok:false,rows:[],error:'Public feed unavailable on this network. Please try again later.',nextAt:Date.now()+300000,source:layers[layer].title}}
   if(opened&&gen===generation){data.set(layer,info);if(selectedLayer===layer)drawPanel()}
   return info;
  })().finally(()=>{if(pending.get(layer)===promise)pending.delete(layer)});
