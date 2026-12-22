@@ -1,12 +1,12 @@
 (()=>{
-const K=()=>window.APP_CONFIG?.TOMTOM_API_KEY||'', search=document.querySelector('#search');
+const K=()=>window.APP_CONFIG?.tomtomConfigured===true, search=document.querySelector('#search');
 let pos=null,head=0,active=false,overview=false,rt=null,dest=null,dmark=null,pmark=null,timer,abort,lastReroute=0; let cameraAt=0,cameraPos=null,cameraBearing=null,cameraZoom=null,turnMark=null,turnMarkerKey='',previousFix=null,voiceEnabled=true,spoken=new Set(),voiceRoute=null,voiceUtterance=null; let choices=[],choiceAt=0,choiceOrigin=null,baseline=null,choicePrefs=null,routeAt=0,navName='',monitor=true,lastTraffic=0,busy=false,epoch=0,preferences={avoid_motorways:false,avoid_tolls:false};
 
 document.body.insertAdjacentHTML('beforeend',`
 <div id="navSuggest" class="nav-suggest"></div>
 <div id="routePreview" class="route-preview"><button id="closePreview">×</button><small>Drive to</small><b id="previewName"></b><div><strong id="previewEta"></strong><span id="previewTime"></span><span id="previewDist"></span></div><div id="routeOptions" class="route-options"></div><button id="startNav">Start</button></div>
 <div id="turnCard" class="turn-card"><div class="drive-maneuver"><i id="turnIcon" aria-hidden="true">↑</i><div class="drive-instruction"><div class="drive-distance"><strong id="turnDist"></strong><span id="turnRoad" class="road-chip" hidden></span></div><b id="turnText"></b></div></div><div class="drive-next" id="nextRow" hidden><span id="nextIcon" aria-hidden="true">↑</span><span class="road-chip" id="nextRoad" hidden></span><small id="turnNext"></small></div></div>
-<div id="navBottom" class="nav-bottom"><div class="drive-trip"><div class="drive-arrival"><small>Arrival</small><b id="eta"></b></div><div class="drive-stats"><span id="timeLeft"></span><span id="distLeft"></span></div></div><div class="drive-actions"><button id="endNav" aria-label="End navigation">End</button><button id="overviewNav" aria-label="Route overview">Overview</button><button id="navAI" aria-label="Ask AI">✦ AI</button></div></div><div id="speedGauge" class="drive-speed" aria-label="GPS speed"><strong id="speedValue">—</strong><small>mph</small></div><button id="voiceNav" class="drive-voice" aria-label="Mute spoken directions" aria-pressed="true">Voice on</button><div id="currentRoad" class="drive-street" hidden></div>
+<div id="navBottom" class="nav-bottom"><div class="drive-trip"><div class="drive-arrival"><small>Arrival</small><b id="eta"></b></div><div class="drive-stats"><span id="timeLeft"></span><span id="distLeft"></span></div></div><div class="drive-actions"><button id="endNav" aria-label="End navigation">End</button><button id="overviewNav" aria-label="Route overview">Overview</button><button id="navAI" aria-label="Ask AI">✦ AI</button></div></div><div id="speedGauge" class="drive-speed" aria-label="GPS speed"><strong id="speedValue">—</strong><small>mph</small><span id="mappedLimit" hidden aria-label="Mapped speed limit"><b id="mappedLimitValue"></b><small>Map limit</small></span></div><button id="voiceNav" class="drive-voice" aria-label="Mute spoken directions" aria-pressed="true">Voice on</button><div id="currentRoad" class="drive-street" hidden></div>
 <button id="recenterNav" class="recenter-nav">➤ Re-centre</button><div id="trafficOffer" class="traffic-offer" role="status"><span id="trafficOfferText"></span><button id="acceptShortcut">Switch</button><button id="dismissShortcut" aria-label="Dismiss">×</button></div>`);
 const $=s=>document.querySelector(s), sugg=$('#navSuggest');
 const rad=x=>x*Math.PI/180, esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -75,31 +75,27 @@ function gps(p){
  let h=finite(c.heading)&&c.heading>=0?c.heading:null;
  if(h===null&&old&&old.accuracy<=35&&n.accuracy<=35&&d(old,n)>Math.max(8,Math.min(20,n.accuracy))&&(n.speed===null||n.speed>1.5))h=bearing(old,n);
  if(h!==null&&n.accuracy<=35&&(!active||n.speed===null||n.speed>1.5))head=(head+turnAngle(head,h)*.7+360)%360;
- pos=n;try{paintPos()}catch(_){}if(active){updateSpeed();if(pos.accuracy<=100){const g=guidance();cameraUpdate(g?.progress);if(!overview)follow(false,g?.progress,g?.meters);reroute();trafficCheck()}else cameraUpdate(null)}
+ pos=n;try{paintPos()}catch(_){}if(active){updateSpeed();if(pos.accuracy<=100){const g=guidance();cameraUpdate(g?.progress);if(!overview)follow(false,g?.progress,g?.meters);reroute();trafficCheck()}else{cameraUpdate(null);mappedSpeed(null)}}
 }
 navigator.geolocation?.watchPosition(gps,()=>{if(active)$('#speedValue').textContent='—'},{enableHighAccuracy:true,maximumAge:800,timeout:15000});
-setInterval(()=>{if(active)updateSpeed()},1000);
+setInterval(()=>{if(active){updateSpeed();if(!pos||Date.now()-pos.at>=7000){const b=$('#mappedLimit');if(b)b.hidden=true;$('#speedGauge')?.classList.remove('over-limit')}}},1000);
 function getPos(){return new Promise((ok,no)=>pos&&Date.now()-pos.at<30000?ok(pos):navigator.geolocation.getCurrentPosition(p=>{gps(p);ok(pos)},no,{enableHighAccuracy:true,timeout:15000}))}
 async function find(q,limit=6,signal){
  let bias=pos?`&lat=${pos.lat}&lon=${pos.lng}`:'';
- let u=`https://api.tomtom.com/search/2/search/${encodeURIComponent(q)}.json?typeahead=true&limit=${limit}&countrySet=GB&language=en-GB&idxSet=POI,PAD,Str,Xstr,Geo,Addr,EPP${bias}&key=${encodeURIComponent(K())}`;
- let r=await fetch(u,{signal});if(!r.ok)throw Error('Search failed');return (await r.json()).results||[]
+ let u=`/api/search?q=${encodeURIComponent(q)}&limit=${limit}${bias}`;
+ let r=await fetch(u,{signal});if(!r.ok)throw Error(r.status===429?'Search allowance reached. Try later.':'Search temporarily unavailable.');return (await r.json()).results||[]
 }
 async function typeahead(){let q=search.value.trim();if(q.length<2){sugg.classList.remove('show');return}abort?.abort();abort=new AbortController();try{let a=await find(q,6,abort.signal);sugg.innerHTML=a.map((x,i)=>{let t=x.poi?.name||x.address?.freeformAddress||q,sub=[x.address?.freeformAddress,x.address?.postalCode].filter(Boolean).filter(v=>v!==t).join(' • ');return `<button data-i="${i}"><b>${esc(t)}</b><small>${esc(sub)}</small></button>`}).join('');sugg.classList.toggle('show',!!a.length);[...sugg.children].forEach((b,i)=>b.onclick=()=>choose(a[i]).catch(showError))}catch(e){if(e.name!=='AbortError')sugg.classList.remove('show')}}
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 const usable=r=>r&&finite(r.summary?.lengthInMeters)&&finite(r.summary?.travelTimeInSeconds)&&r.legs?.some(l=>l.points?.length>=2)&&!r.sections?.some(s=>String(s.sectionType).toLowerCase().replace('_','')==='travelmode'&&s.travelMode&&String(s.travelMode).toLowerCase()!=='car');
 let routeRequests=[],routeBlockedUntil=0;
 async function requestRoutes(o,z,prefs=preferences,reference=null){
- if(!K())throw Error('TomTom key is missing.');
+ if(!K())throw Error('Routing provider is not configured.');
  const now=Date.now();routeRequests=routeRequests.filter(t=>now-t<86400000);
  if(now<routeBlockedUntil||routeRequests.length>=160)throw Error('Routing free-use limit reached; try later.');
  routeRequests.push(now);
- const q=new URLSearchParams({traffic:'true',travelMode:'car',routeType:'fastest',instructionsType:'text',language:'en-GB',instructionAnnouncementPoints:'all',maxAlternatives:'2',alternativeType:reference?'betterRoute':'anyRoute',computeTravelTimeFor:'all',key:K()});
- q.append('sectionType','traffic');q.append('sectionType','travelMode');q.append('avoid','unpavedRoads');
- if(prefs.avoid_motorways)q.append('avoid','motorways');
- if(prefs.avoid_tolls)q.append('avoid','tollRoads');
- if(reference)q.set('reconstructionMode','normal');
- const url='https://api.tomtom.com/routing/1/calculateRoute/'+o.lat+','+o.lng+':'+z.lat+','+z.lng+'/json?'+q;
+ const q=new URLSearchParams({origin:o.lat+','+o.lng,destination:z.lat+','+z.lng,avoid_motorways:String(!!prefs.avoid_motorways),avoid_tolls:String(!!prefs.avoid_tolls)});
+ const url='/api/route?'+q;
  const options={signal:AbortSignal.timeout?AbortSignal.timeout(25000):undefined};
  if(reference){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify({supportingPoints:reference});}
  const r=await fetch(url,options);
@@ -138,12 +134,12 @@ async function compare(prefs=preferences,automatic=false){
    if(active&&reference&&saving>=120&&choices[0]!==reference){
      $('#trafficOfferText').textContent='Faster route found: about '+Math.round(saving/60)+' min saved.';
      $('#acceptShortcut').hidden=false;$('#trafficOffer').classList.add('show');
-     if(automatic&&!window.UKMapAI?.isActive?.()&&window.speechSynthesis){try{speechSynthesis.speak(new SpeechSynthesisUtterance('A faster route is available. About '+Math.round(saving/60)+' minutes saved.'))}catch(_){}}
+     if(automatic)speakCamera('A faster route is available. About '+Math.round(saving/60)+' minutes saved.');
    }else hideOffer();
    return {ok:true,source:'TomTom live traffic',checkedAt:new Date(choiceAt).toISOString(),currentRouteCompared:!!reference,currentRouteSeconds:reference?.summary.travelTimeInSeconds??null,options,fastestOption:1,preferences:{...prefs},message:reference?'Updated current route compared with available alternatives.':'Fresh routes from current GPS; current route could not be independently reassessed, so savings are unknown.'};
  }finally{busy=false}
 }
-async function trafficCheck(){if(!monitor||!active||busy||document.hidden||Date.now()-lastTraffic<120000||!pos||Date.now()-pos.at>30000)return;try{await compare(preferences,true)}catch(_){}}
+async function trafficCheck(){if(!monitor||!active||busy||document.hidden||Date.now()-lastTraffic<180000||!pos||Date.now()-pos.at>30000)return;try{await compare(preferences,true)}catch(_){}}
 function pts(){let a=[];(rt?.legs||[]).forEach(l=>l.points.forEach(p=>a.push([p.longitude,p.latitude])));return a}
 function draw(fit=true){let c=pts(),data={type:'Feature',geometry:{type:'LineString',coordinates:c}};if(map.getSource('nav-route'))map.getSource('nav-route').setData(data);else{map.addSource('nav-route',{type:'geojson',data});map.addLayer({id:'nav-route-outline',type:'line',source:'nav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#17394c','line-width':['interpolate',['linear'],['zoom'],9,7,14,11,18,18],'line-opacity':.95}});map.addLayer({id:'nav-route',type:'line',source:'nav-route',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#53ccff','line-width':['interpolate',['linear'],['zoom'],9,4,14,7,18,12]}})}if(fit&&c.length){let b=c.reduce((x,p)=>x.extend(p),new maplibregl.LngLatBounds(c[0],c[0]));map.fitBounds(b,{padding:{top:150,bottom:210,left:45,right:45},maxZoom:16,duration:750})}}
 async function choose(x){
@@ -159,21 +155,33 @@ async function choose(x){
  updatePreview();$('#routePreview').classList.add('show');return {ok:true,destination:name,options:getOptions(),active:false};
 }
 function progress(){
- const coords=pts();let best=Infinity,cum=0,bm=0,bi=0;const scale=Math.cos(rad(pos.lat));
+ const coords=pts();let best=Infinity,cum=0,bm=0,bi=0,segment=0;const scale=Math.cos(rad(pos.lat));
  for(let i=0;i<coords.length-1;i++){
    const a={lng:coords[i][0],lat:coords[i][1]},b={lng:coords[i+1][0],lat:coords[i+1][1]};
    const ax=(a.lng-pos.lng)*scale,ay=a.lat-pos.lat,dx=(b.lng-a.lng)*scale,dy=b.lat-a.lat;
    const denom=dx*dx+dy*dy,t=denom?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/denom)):0;
    const point={lng:a.lng+(b.lng-a.lng)*t,lat:a.lat+(b.lat-a.lat)*t},dist=d(pos,point),len=d(a,b);
-   if(dist<best){best=dist;bm=cum+len*t;bi=i+(t>.5?1:0)}
+   if(dist<best){best=dist;bm=cum+len*t;bi=i+(t>.5?1:0);segment=i}
    cum+=len;
  }
- return {d:best,m:bm,index:bi};
+ return {d:best,m:bm,index:bi,segment};
+}
+function mappedSpeed(pr){
+ const badge=$('#mappedLimit'),value=$('#mappedLimitValue'),gauge=$('#speedGauge');
+ if(!badge||!value)return;
+ let mph=null;
+ if(active&&rt&&pos&&Date.now()-pos.at<7000&&pos.accuracy<=35&&pr?.d<=35&&Date.now()-routeAt<1800000){
+  const matches=(rt.sections||[]).filter(s=>String(s.sectionType).toLowerCase().replace('_','')==='speedlimit'&&Number.isInteger(s.startPointIndex)&&Number.isInteger(s.endPointIndex)&&s.startPointIndex<=pr.segment&&pr.segment<s.endPointIndex&&finite(s.maxSpeedLimitInKmh)&&s.maxSpeedLimitInKmh>0&&s.maxSpeedLimitInKmh<=160);
+  const limits=[...new Set(matches.map(s=>Math.round(s.maxSpeedLimitInKmh/1.609344)))];
+  if(limits.length===1)mph=limits[0];
+ }
+ badge.hidden=mph===null;value.textContent=mph===null?'':String(mph);
+ gauge?.classList.toggle('over-limit',mph!==null&&finite(pos?.speed)&&pos.speed*2.236936>mph);
 }
 function guidance(){
  if(!rt||!pos)return null;
  const pr=progress(),sum=rt.summary,rm=Math.max(0,sum.lengthInMeters-pr.m),rs=Math.max(0,sum.travelTimeInSeconds*(rm/Math.max(1,sum.lengthInMeters)));
- $('#eta').textContent=eta(rs);$('#timeLeft').textContent=ft(rs);$('#distLeft').textContent=fd(rm);
+ mappedSpeed(pr);$('#eta').textContent=eta(rs);$('#timeLeft').textContent=ft(rs);$('#distLeft').textContent=fd(rm);
  let a=null,n=null,prev=null;
  for(const x of rt.guidance?.instructions||[]){
    if(!finite(x.routeOffsetInMeters))continue;
@@ -190,7 +198,7 @@ function guidance(){
 }
 async function reroute(){if(!dest||busy||Date.now()-lastReroute<30000||!pos||pos.accuracy>70)return;let p=progress();if(p.d<Math.max(65,pos.accuracy*1.5))return;lastReroute=Date.now();const version=epoch,origin={...pos},target={...dest};busy=true;try{const routes=await requestRoutes(origin,target);if(version!==epoch||!active)return;setChoices(routes,origin,null);rt=choices[0];lastTraffic=Date.now();hideOffer();draw(false);guidance()}catch(e){showError(e)}finally{busy=false}}
 function start(){if(!rt)return false;window.IntoneSpeedCameras?.reset();active=true;lastTraffic=Date.now();resetCamera();clearVoice();$('#routePreview').classList.remove('show');$('#turnCard').classList.add('show');$('#navBottom').classList.add('show');document.body.classList.add('navigating');updateSpeed();const g=guidance();cameraUpdate(g?.progress);follow(true,g?.progress,g?.meters);return true}
-function end(){window.IntoneSpeedCameras?.reset();epoch++;clearTurnMarker();clearVoice();resetCamera();$('#currentRoad').hidden=true;active=false;overview=false;rt=dest=null;choices=[];choiceOrigin=null;baseline=null;navName='';hideOffer();$('#routePreview').classList.remove('show');$('#turnCard').classList.remove('show');$('#navBottom').classList.remove('show');$('#recenterNav').classList.remove('show');document.body.classList.remove('navigating');try{if(map.getLayer('nav-route'))map.removeLayer('nav-route');if(map.getLayer('nav-route-outline'))map.removeLayer('nav-route-outline');if(map.getSource('nav-route'))map.removeSource('nav-route')}catch(e){}dmark?.remove();dmark=null}
+function end(){if($('#mappedLimit'))$('#mappedLimit').hidden=true;$('#speedGauge')?.classList.remove('over-limit');window.IntoneSpeedCameras?.reset();epoch++;clearTurnMarker();clearVoice();resetCamera();$('#currentRoad').hidden=true;active=false;overview=false;rt=dest=null;choices=[];choiceOrigin=null;baseline=null;navName='';hideOffer();$('#routePreview').classList.remove('show');$('#turnCard').classList.remove('show');$('#navBottom').classList.remove('show');$('#recenterNav').classList.remove('show');document.body.classList.remove('navigating');try{if(map.getLayer('nav-route'))map.removeLayer('nav-route');if(map.getLayer('nav-route-outline'))map.removeLayer('nav-route-outline');if(map.getSource('nav-route'))map.removeSource('nav-route')}catch(e){}dmark?.remove();dmark=null}
 function overviewRoute(){if(!rt)return;overview=true;resetCamera();let c=pts(),b=c.reduce((x,p)=>x.extend(p),new maplibregl.LngLatBounds(c[0],c[0]));map.fitBounds(b,{padding:{top:150,bottom:190,left:45,right:45},maxZoom:16,duration:700});$('#recenterNav').classList.add('show')}
 if(search){search.placeholder='Where to? Postcode, address or place';search.autocomplete='off';search.closest('.search')?.classList.add('nav-search-visible');search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(typeahead,170)});search.addEventListener('keydown',async e=>{if(e.key==='Enter'){e.preventDefault();e.stopImmediatePropagation();try{let a=await find(search.value,1);if(a[0])await choose(a[0])}catch(x){showError(x)}}},true)}
 $('#startNav').onclick=start;$('#endNav').onclick=end;$('#closePreview').onclick=end;$('#overviewNav').onclick=overviewRoute;$('#recenterNav').onclick=()=>{const g=guidance();follow(true,g?.progress,g?.meters)};$('#voiceNav').onclick=()=>{voiceEnabled=!voiceEnabled;$('#voiceNav').textContent=voiceEnabled?'Voice on':'Voice off';$('#voiceNav').setAttribute('aria-pressed',String(voiceEnabled));$('#voiceNav').setAttribute('aria-label',voiceEnabled?'Mute spoken directions':'Enable spoken directions');if(!voiceEnabled&&voiceUtterance){window.speechSynthesis?.cancel();voiceUtterance=null}};$('#navAI').onclick=()=>window.UKMapAI?.start();$('#acceptShortcut').onclick=()=>selectOption(1).catch(showError);$('#dismissShortcut').onclick=hideOffer;
