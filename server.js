@@ -17,7 +17,7 @@ const assets = new Set(['index.html','style.css','app.js','map-theme.js','traffi
     {name:'locate',description:'Show the user current location.'},
     {name:'web_search',description:'Search Google for current or unfamiliar non-navigation information. Only send a public search query, never private conversation or coordinates.',parameters:{type:'OBJECT',properties:{query:{type:'STRING'}},required:['query']}},
     {name:'get_selected_flight',description:'Read the selected aircraft identity, provider-reported altitude, speed, heading, departure, arrival and observation time. No flight data is available without selection.'},
-    {name:'flight_view',description:'Change the flight follow camera or exit flight follow only on explicit user request.',parameters:{type:'OBJECT',properties:{action:{type:'STRING',enum:['behind','side','overhead','forward','exit']}},required:['action']}},
+    {name:'flight_view',description:'Change the flight follow camera or exit flight follow only on explicit user request.',parameters:{type:'OBJECT',properties:{action:{type:'STRING',enum:['behind','side','overhead','forward','orbit','exit']}},required:['action']}},
     {name:'get_journey',description:'Read active route, destination, estimated time and distance remaining, traffic delays and current alternatives.'},
     {name:'find_shortcut',description:'Recheck traffic and compare fresh alternative routes to the current route. Does not change the route.',parameters:{type:'OBJECT',properties:{avoid_motorways:{type:'BOOLEAN'},avoid_tolls:{type:'BOOLEAN'}}}},
     {name:'choose_route',description:'Select previously calculated route by option number only after explicit user instruction. Option 1 is the first shown. Changing route does not start a preview unless navigation is already active.',parameters:{type:'OBJECT',properties:{option:{type:'INTEGER'}},required:['option']}},
@@ -237,7 +237,7 @@ const server=http.createServer(async(req,res)=>{
     if(url.pathname==='/web-search')return req.method==='POST'?await webSearch(req,res):json(res,405,{error:'Use POST.'});
     if(url.pathname==='/live-token') return req.method==='POST'?await liveToken(req,res):json(res,405,{error:'Use POST to start voice.'});
     if(req.method!=='GET' && req.method!=='HEAD') return json(res,405,{error:'Method not allowed'});
-    if(url.pathname==='/health') return json(res,200,{ok:true,geminiConfigured:!!key,model,voiceProtocol:'v1beta',release:'intone-flight-4',searchModel:'gemini-2.5-flash-lite',searchEnabled});
+    if(url.pathname==='/health') return json(res,200,{ok:true,geminiConfigured:!!key,model,voiceProtocol:'v1beta',release:'intone-flight-5',searchModel:'gemini-2.5-flash-lite',searchEnabled});
     if(url.pathname==='/config.js'){
       const config={tomtomConfigured:!!process.env.TOMTOM_API_KEY,airlabsConfigured:!!process.env.AIRLABS_API_KEY};
       res.writeHead(200,{'Content-Type':mime['.js'],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
