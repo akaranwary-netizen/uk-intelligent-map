@@ -9,8 +9,7 @@
 /* INTONE — community-mapped UK fixed speed camera locations. */
 (() => {
 'use strict';
-const API='https://overpass.private.coffee/api/interpreter';
-const QUERY='[out:json][timeout:35];area["ISO3166-1"="GB"]["boundary"="administrative"]["admin_level"="2"]->.uk;node["highway"="speed_camera"](area.uk);out body;';
+const API='/api/cameras';
 const KEY='intone-uk-cameras-v1', DAY=864e5, MAX_AGE=7*DAY;
 const SOURCE='intone-cameras', LAYER='intone-camera-symbol', ICON='intone-camera-icon';
 const button=document.querySelector('[data-layer="speed"]'),info=document.querySelector('#info'),card=document.querySelector('#turnCard');
@@ -48,7 +47,7 @@ async function refresh(){
  if(!enabled||pending||Date.now()<retryAt||(stamp&&Date.now()-stamp<DAY))return pending;
  state=data.length?'cached':'loading';describeButton();
  pending=(async()=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
- try{const response=await fetch(API,{method:'POST',body:new URLSearchParams({data:QUERY}),signal:controller.signal,credentials:'omit',referrerPolicy:'origin'});if(!response.ok)throw Error('Camera API '+response.status);const fresh=normalize(await response.json());data=fresh;stamp=Date.now();state='ready';try{localStorage.setItem(KEY,JSON.stringify({stamp,data}))}catch(_){} }
+ try{const response=await fetch(API,{method:'GET',signal:controller.signal,credentials:'same-origin'});if(!response.ok)throw Error('Camera API '+response.status);const payload=await response.json();const fresh=normalize(payload);data=fresh;stamp=finite(payload.fetchedAt)?payload.fetchedAt:Date.now();state=payload.stale?'error':'ready';if(payload.stale)retryAt=Date.now()+30*60e3;try{localStorage.setItem(KEY,JSON.stringify({stamp,data}))}catch(_){} }
  catch(_){state='error';retryAt=Date.now()+30*60e3;}
  finally{clearTimeout(timer);pending=null;describeButton();render();if(info?.querySelector('b')?.textContent==='Speed cameras')report();}
  })();return pending
