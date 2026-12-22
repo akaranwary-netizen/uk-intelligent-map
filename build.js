@@ -6,5 +6,5 @@ for(const f of ['index.html','style.css','app.js','map-theme.js','traffic-live.j
 }
 const tomtom=process.env.TOMTOM_API_KEY||'';
 const airlabs=process.env.AIRLABS_API_KEY||'';
-fs.writeFileSync(path.join(out,'config.js'),'window.APP_CONFIG='+JSON.stringify({TOMTOM_API_KEY:tomtom,AIRLABS_API_KEY:airlabs})+';\n');
+fs.writeFileSync(path.join(out,'config.js'),'window.APP_CONFIG='+JSON.stringify({tomtomConfigured:!!tomtom,airlabsConfigured:!!airlabs})+';\n');
 console.log('Built UK Intelligent Map one-service version.');
