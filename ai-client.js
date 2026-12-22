@@ -1,13 +1,9 @@
-/* UK Intelligent Map — Gemini Live SDK fix
-   Uses Google's current GenAI SDK in the browser with a short-lived token.
-   Tap Ask AI once. Map stays visible. Session keeps listening until Stop/X.
-*/
+/* INTONE Map — Gemini Live ephemeral-token connection. */
 (async()=>{
   const $=q=>document.querySelector(q);
-  let GoogleGenAI,Modality;
   let session=null,stream=null,inputCtx=null,processor=null,inputSource=null;
   let outputCtx=null,nextPlay=0,playing=new Set();
-  let active=false,connecting=false,replyText='';
+  let active=false,connecting=false,replyText='',generation=0,connectionTimer,sessionTimer;
 
   injectCSS();
   const ui=build();
@@ -22,7 +18,7 @@
       .gl-orb{width:57px;height:57px;flex:0 0 57px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 28%,#efff9c,#d8ff2f 32%,#83a90e 65%,#132006);box-shadow:0 0 28px #d8ff2f44}
       .gl-orb svg{width:25px;height:25px;fill:#071007}.gl-orb.listening{animation:glPulse 1.15s infinite}.gl-orb.speaking{box-shadow:0 0 42px #4fcaff88}.gl-orb.connecting{animation:glSpin 1s linear infinite}
       @keyframes glPulse{50%{transform:scale(1.09);box-shadow:0 0 48px #d8ff2f99}}@keyframes glSpin{to{transform:rotate(360deg)}}
-      .gl-copy{flex:1;min-width:0}.gl-copy b{display:block;font-size:14px}.gl-copy span{display:block;color:#aab5b1;font-size:11px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .gl-copy{flex:1;min-width:0}.gl-copy b{display:block;font-size:14px}.gl-copy span{display:block;color:#aab5b1;font-size:11px;margin-top:3px;white-space:normal;overflow-wrap:anywhere;max-height:110px;overflow:auto}
       .gl-bars{display:flex;align-items:center;gap:3px;height:13px;margin-top:4px}.gl-bars i{width:3px;height:4px;border-radius:3px;background:#d8ff2f66}.gl-listening .gl-bars i{animation:glBar .75s infinite}.gl-listening .gl-bars i:nth-child(2){animation-delay:.08s}.gl-listening .gl-bars i:nth-child(3){animation-delay:.16s}.gl-listening .gl-bars i:nth-child(4){animation-delay:.24s}.gl-listening .gl-bars i:nth-child(5){animation-delay:.32s}@keyframes glBar{50%{height:12px;background:#d8ff2f}}
       .gl-stop,.gl-close{width:39px;height:39px;border-radius:50%;border:1px solid #ffffff20;background:#161d1e;color:#fff;font-weight:900}.gl-stop{font-size:11px}.gl-close{font-size:18px}
     `;
@@ -47,77 +43,61 @@
     ui.status.textContent=status||'';ui.text.textContent=text||'';
   }
 
-  async function loadSDK(){
-    if(GoogleGenAI)return;
-    const mod=await import('https://esm.sh/@google/genai@1.20.0');
-    GoogleGenAI=mod.GoogleGenAI;Modality=mod.Modality;
+  function fail(message){
+    generation++; clearTimeout(connectionTimer);clearTimeout(sessionTimer);
+    connecting=false;active=false;const ws=session;session=null;
+    try{ws?.close()}catch(_){} cleanup();replyText='';
+    state('','Could not connect',message);
   }
-
-  const tools=[{functionDeclarations:[
-    {name:'set_layer',description:'Turn a map data layer on or off.',parameters:{type:'OBJECT',properties:{layer:{type:'STRING',enum:['traffic','flights','cctv','speed','trains','buses','parking']},enabled:{type:'BOOLEAN'}},required:['layer','enabled']}},
-    {name:'set_mode',description:'Switch between normal navigation map and realistic 3D map.',parameters:{type:'OBJECT',properties:{mode:{type:'STRING',enum:['nav','3d']}},required:['mode']}},
-    {name:'search_place',description:'Move the map to a UK place, road, address or postcode.',parameters:{type:'OBJECT',properties:{query:{type:'STRING'}},required:['query']}},
-    {name:'navigate',description:'Prepare navigation to a UK destination.',parameters:{type:'OBJECT',properties:{destination:{type:'STRING'}},required:['destination']}},
-    {name:'locate',description:'Show the user current location.'},
-    {name:'zoom',description:'Zoom the map.',parameters:{type:'OBJECT',properties:{direction:{type:'STRING',enum:['in','out']}},required:['direction']}}
-  ]}];
-
   async function start(){
     if(active||connecting)return;
-    connecting=true;ui.wrap.classList.add('show');state('connecting','Connecting…','Starting Gemini Live');
-
-    const watchdog=setTimeout(()=>{
-      if(connecting)state('','Still connecting','If this stays here, reload once and try again');
-    },10000);
-
-    try{
-      await loadSDK();
-
-      outputCtx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:24000});
-      await outputCtx.resume();
-
-      const tr=await fetch('/live-token',{cache:'no-store'});
+    const id=++generation;
+    connecting=true;ui.wrap.classList.add('show');
+    state('connecting','Connecting…','Allow microphone access');
+    connectionTimer=setTimeout(()=>{if(id===generation)fail('Connection timed out. Tap Ask AI to retry.')},35000);
+    try {
+      if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone not available; use HTTPS and allow microphone access.');
+      // Create and resume both contexts during the tap on iPhone.
+      const Audio=window.AudioContext||window.webkitAudioContext;
+      if(!Audio)throw Error('Web Audio is not supported.');
+      outputCtx=new Audio({sampleRate:24000});inputCtx=new Audio();
+      await Promise.all([outputCtx.resume(),inputCtx.resume()]);
+      const mic=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+      if(id!==generation){mic.getTracks().forEach(t=>t.stop());return}
+      stream=mic;
+      state('connecting','Connecting…','Requesting secure AI session');
+      const tr=await fetch('/live-token',{method:'POST',headers:{'X-Intone-Client':'voice'},cache:'no-store'});
       const td=await tr.json().catch(()=>({}));
-      if(!tr.ok)throw new Error(td.error||`Live token error ${tr.status}`);
-
-      const ai=new GoogleGenAI({apiKey:td.token});
-
-      session=await ai.live.connect({
-        model:'gemini-3.8-live',
-        config:{
-          responseModalities:[Modality.AUDIO],
-          speechConfig:{voiceConfig:{prebuiltVoiceConfig:{voiceName:'Puck'}}},
-          systemInstruction:`You are UK Map AI, a natural spoken voice assistant inside a live UK transport map. Speak naturally and briefly. Keep the conversation continuous. After answering, remain ready for the user's next sentence. Use map tools when the user asks you to change the map. Never invent live facts.`,
-          tools
-        },
-        callbacks:{
-          onopen:async()=>{
-            clearTimeout(watchdog);
-            connecting=false;active=true;
-            try{
-              await startMic();
-              state('listening','Listening…','Keep talking — no need to tap again');
-            }catch(e){state('','Microphone blocked',e.message||'Allow microphone access')}
-          },
-          onmessage:handleMessage,
-          onerror:(e)=>{
-            clearTimeout(watchdog);
-            connecting=false;active=false;
-            state('','Connection error',e?.message||'Gemini Live connection failed');
-          },
-          onclose:(e)=>{
-            clearTimeout(watchdog);
-            cleanup();
-            active=false;connecting=false;
-            if(ui.wrap.classList.contains('show'))state('','Disconnected',e?.reason||'Tap Ask AI to reconnect');
+      if(id!==generation)return;
+      if(!tr.ok||!td.token||!td.setup)throw Error(td.error||'Token endpoint error '+tr.status);
+      const url=new URL('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained');
+      url.searchParams.set('access_token',td.token);
+      const ws=new WebSocket(url);ws.binaryType='arraybuffer';session=ws;
+      ws.onopen=()=>{if(id===generation)ws.send(JSON.stringify({setup:td.setup}))};
+      ws.onmessage=async e=>{
+        if(id!==generation)return;
+        try{
+          const raw=typeof e.data==='string'?e.data:new TextDecoder().decode(e.data);
+          const message=JSON.parse(raw);
+          if(message.error)throw Error(message.error.message||'Gemini session error');
+          if(Object.prototype.hasOwnProperty.call(message,'setupComplete')){
+            if(active)return;
+            clearTimeout(connectionTimer);active=true;connecting=false;
+            await startMic();
+            state('listening','Listening…','Keep talking — no need to tap again');
+            sessionTimer=setTimeout(()=>{if(id===generation){stop();ui.wrap.classList.add('show');state('','Session ended','Tap Ask AI to reconnect.')}},Math.min(270,td.sessionSeconds||270)*1000);
+            return;
           }
-        }
-      });
-    }catch(e){
-      clearTimeout(watchdog);
-      connecting=false;active=false;
-      state('','Could not connect',e?.message||'Gemini Live unavailable');
-    }
+          if(message.goAway){stop();ui.wrap.classList.add('show');state('','Session ended','Tap Ask AI to reconnect.');return}
+          await handleMessage(message);
+        }catch(err){if(id===generation)fail(err.message||'Invalid Gemini response')}
+      };
+      ws.onerror=()=>{if(id===generation)state('connecting','Connection interrupted','Waiting for connection details…')};
+      ws.onclose=e=>{if(id===generation)fail('Gemini '+e.code+': '+(e.reason||'Connection closed. Tap Ask AI to retry.'))};
+    }catch(e){if(id===generation)fail(e.message||'Microphone or connection unavailable')}
+  }
+  function send(message){
+    if(session?.readyState===WebSocket.OPEN && session.bufferedAmount<256000)session.send(JSON.stringify(message));
   }
 
   async function handleMessage(message){
@@ -129,7 +109,7 @@
         catch(e){result={ok:false,error:e.message}}
         responses.push({name:fc.name,id:fc.id,response:{result}});
       }
-      session?.sendToolResponse({functionResponses:responses});
+      send({toolResponse:{functionResponses:responses}});
     }
 
     const sc=message.serverContent;
@@ -157,9 +137,7 @@
   }
 
   async function startMic(){
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
-    inputCtx=new (window.AudioContext||window.webkitAudioContext)();
-    await inputCtx.resume();
+    if(!stream||!inputCtx)throw Error('Microphone unavailable.');
     inputSource=inputCtx.createMediaStreamSource(stream);
     processor=inputCtx.createScriptProcessor(4096,1,1);
     const silent=inputCtx.createGain();silent.gain.value=0;
@@ -167,9 +145,7 @@
     processor.onaudioprocess=e=>{
       if(!active||!session)return;
       const pcm=resample(e.inputBuffer.getChannelData(0),inputCtx.sampleRate);
-      session.sendRealtimeInput({
-        audio:{data:toB64(pcm),mimeType:'audio/pcm;rate=16000'}
-      });
+      send({realtimeInput:{audio:{data:toB64(pcm),mimeType:'audio/pcm;rate=16000'}}});
     };
 
     inputSource.connect(processor);processor.connect(silent);silent.connect(inputCtx.destination);
@@ -242,17 +218,19 @@
     try{stream?.getTracks().forEach(t=>t.stop())}catch(_){}
     try{inputCtx?.close()}catch(_){}
     stopPlayback();
-    processor=inputSource=stream=inputCtx=null;
+    try{outputCtx?.close()}catch(_){}
+    processor=inputSource=stream=inputCtx=outputCtx=null;nextPlay=0;
   }
 
   function stop(){
-    active=false;connecting=false;cleanup();
-    try{session?.close()}catch(_){}
-    session=null;ui.wrap.classList.remove('show');
+    generation++;clearTimeout(connectionTimer);clearTimeout(sessionTimer);
+    active=false;connecting=false;const ws=session;session=null;cleanup();replyText='';
+    try{ws?.close()}catch(_){}ui.wrap.classList.remove('show');
   }
 
   const ask=$('#askTop'),mic=$('#mic');
   if(ask)ask.onclick=e=>{e.preventDefault();start()};
   if(mic)mic.onclick=e=>{e.preventDefault();start()};
+  window.addEventListener('pagehide',stop);
   window.UKMapAI={start,stop};
 })();
