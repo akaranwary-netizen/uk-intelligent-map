@@ -25,7 +25,7 @@
   const info=()=>document.querySelector('#info');
   const layerBtn=()=>document.querySelector('.layers button[data-layer="flights"]');
 
-  let enabled=false,busy=false,timer=null,moveTimer=null,snapshotAt=0,snapshotRows=[];
+  let enabled=false,busy=false,timer=null,moveTimer=null;
   let selectedId=null,detailCache=new Map(),airlineCache=new Map();
   let follow3D=false,followTimer=null,followRAF=null,lastCam=0;
   let plane3D=null,trail3D=null,ahead3D=null;
@@ -259,13 +259,13 @@
   requestAnimationFrame(animate);
 
   async function refresh(){
-    if(!enabled||busy||follow3D||window.IntoneGlobal?.isOpen())return;
+    if(!enabled||busy||follow3D)return;
     busy=true;
     try{
       const u=`${FLIGHTS}?bbox=${encodeURIComponent(bbox())}&_fields=${encodeURIComponent(fields)}&api_key=${encodeURIComponent(key)}`;
       const r=await fetch(u,{cache:'no-store'}),d=await r.json();
       if(!r.ok||d.error)throw new Error(d?.error?.message||`AirLabs HTTP ${r.status}`);
-      const rows=Array.isArray(d.response)?d.response:[],seen=new Set();snapshotAt=Date.now();snapshotRows=rows;
+      const rows=Array.isArray(d.response)?d.response:[],seen=new Set();
       for(const a of rows){if(num(a.lat)===null||num(a.lng)===null)continue;seen.add(idFor(a));upsert(a)}
       for(const [id,x] of items)if(!seen.has(id)&&id!==selectedId){x.marker.remove();items.delete(id)}
       if(!selectedId)info().innerHTML=`<b>✈ Live Flights</b><span>${seen.size} real aircraft · tap one for full details.</span>`;
@@ -465,14 +465,5 @@
     map.on('moveend',()=>{if(!enabled||follow3D)return;clearTimeout(moveTimer);moveTimer=setTimeout(refresh,450)});
   }
 
-  // Global uses the existing commercial-flight snapshot; no additional calls.
-  window.IntoneFlightSnapshot=()=>({
-    checkedAt:snapshotAt?new Date(snapshotAt).toISOString():null,
-    rows:snapshotRows.filter(a=>a?.flight_iata&&a?.airline_iata&&a?.dep_iata&&a?.arr_iata&&a.lat!=null&&a.lng!=null).slice(0,160).flatMap(a=>{
-      const lat=Number(a.lat),lon=Number(a.lng);
-      if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return [];
-      return [{id:String(a.flight_iata).slice(0,15),name:String(a.flight_iata).slice(0,15),lat,lon,detail:String(a.dep_iata).slice(0,4)+' → '+String(a.arr_iata).slice(0,4),height:Math.max(0,Math.min(15000,Number(a.alt)||0)),time:snapshotAt?new Date(snapshotAt).toISOString():null}];
-    })
-  });
-  if(typeof map!=='undefined'){if(map.loaded())hook();else map.once('load',hook);}
+  if(map.loaded())hook();else map.once('load',hook);
 })();
