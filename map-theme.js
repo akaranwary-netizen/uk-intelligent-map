@@ -3,7 +3,7 @@
   let driveVisibility=new Map();
   const palettes={
     day:{land:'#e9e9e2',urban:'#dfdfd8',water:'#a8cbdc',park:'#bfd6b6',forest:'#b2cba9',building:'#c6c5bd',extrusion:'#d0cec6',road:'#ffffff',major:'#f9f0d8',motorway:'#f6d79d',casing:'#c3c5bd',rail:'#8b918a',text:'#263b44',muted:'#52636b',halo:'#f5f5ee',shade:'#67756c'},
-    night:{land:'#18252d',urban:'#202d36',water:'#122a3b',park:'#253c34',forest:'#21372f',building:'#35444e',extrusion:'#455763',road:'#4a5965',major:'#697785',motorway:'#7e8a9a',casing:'#263541',rail:'#63717a',text:'#e1e8ee',muted:'#aabac6',halo:'#19272f',shade:'#101c24'}
+    night:{land:'#27343e',urban:'#2d3a44',water:'#1b3447',park:'#34483e',forest:'#30463b',building:'#3b4953',extrusion:'#53616a',road:'#617584',major:'#7b8e9b',motorway:'#91a0ab',casing:'#344550',rail:'#677580',text:'#eaf0f4',muted:'#bbc8d0',halo:'#27343e',shade:'#101c24'}
   };
   const button=document.querySelector('#themeToggle');
   let preference='auto',applied=null,ready=false,baseLayers=[];
@@ -33,7 +33,13 @@
       if(has(/rail|tram/))return {'line-color':p.rail};
       if(has(/road|street|highway|motorway|transportation|path|bridge|tunnel/)&&!has(/label|boundary|arrow|shield/)){
         const casing=has(/casing|outline|border|outer/);
-        return {'line-color':casing?p.casing:has(/motorway|trunk|freeway/)?p.motorway:has(/primary|secondary|major/)?p.major:p.road};
+        const path=/path|footway|cycleway|pedestrian|steps|track|ferry|tunnel|construction/.test(id);
+        const paint={'line-color':casing?p.casing:has(/motorway|trunk|freeway/)?p.motorway:has(/primary|secondary|major/)?p.major:p.road};
+        if(!path&&/road|highway|street|motorway|bridge|transportation/.test(id)){
+          if(layer.paint?.['line-dasharray']!==undefined)paint['line-dasharray']=null;
+          paint['line-opacity']=1;
+        }
+        return paint;
       }
     }
     if(layer.type==='symbol'&&layer.layout?.['text-field']&&!has(/shield|route.ref|road.number/)){
@@ -47,6 +53,9 @@
     const palette=palettes[mode];
     for(const l of baseLayers){
       if(!map.getLayer(l.id))continue;
+      if(l.type==='line'&&/road|highway|street|motorway|bridge/.test(l.id)&&!/path|footway|cycleway|pedestrian|steps|track|ferry|tunnel|construction|rail|boundary/.test(l.id)){
+        try{map.setLayoutProperty(l.id,'line-cap','round');map.setLayoutProperty(l.id,'line-join','round')}catch(_){}
+      }
       for(const [prop,val] of Object.entries(changes(l,palette))){
         try{map.setPaintProperty(l.id,prop,val)}catch(e){console.warn('Map appearance:',l.id,prop,e.message);}
       }
@@ -84,6 +93,8 @@
   refreshUI(currentTheme());
   setInterval(()=>apply(),60000);
   map.on('style.load',styleReady);
-  if(map.isStyleLoaded())styleReady();
+  // Change base style only at startup, before route or live overlay creation.
+  map.setStyle('https://tiles.openfreemap.org/styles/liberty',{diff:false});
+  map.once('load',()=>{if(!ready)styleReady()});
   // Free OpenFreeMap base; traffic remains a separate secure provider overlay.
 })();

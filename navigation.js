@@ -1,12 +1,15 @@
 (()=>{
 const K=()=>window.APP_CONFIG?.tomtomConfigured===true, search=document.querySelector('#search');
-let pos=null,head=0,active=false,overview=false,rt=null,dest=null,dmark=null,pmark=null,timer,abort,lastReroute=0; let cameraAt=0,cameraPos=null,cameraBearing=null,cameraZoom=null,turnMark=null,turnMarkerKey='',previousFix=null,voiceEnabled=true,spoken=new Set(),voiceRoute=null,voiceUtterance=null; let choices=[],choiceAt=0,choiceOrigin=null,baseline=null,choicePrefs=null,routeAt=0,navName='',monitor=true,lastTraffic=0,busy=false,epoch=0,preferences={avoid_motorways:false,avoid_tolls:false};
+let flatView=false,northUp=false;let pos=null,head=0,active=false,overview=false,rt=null,dest=null,dmark=null,pmark=null,timer,abort,lastReroute=0; let cameraAt=0,cameraPos=null,cameraBearing=null,cameraZoom=null,turnMark=null,turnMarkerKey='',previousFix=null,voiceEnabled=true,spoken=new Set(),voiceRoute=null,voiceUtterance=null; let choices=[],choiceAt=0,choiceOrigin=null,baseline=null,choicePrefs=null,routeAt=0,navName='',monitor=true,lastTraffic=0,busy=false,epoch=0,preferences={avoid_motorways:false,avoid_tolls:false};
 
 document.body.insertAdjacentHTML('beforeend',`
 <div id="navSuggest" class="nav-suggest"></div>
 <div id="routePreview" class="route-preview"><button id="closePreview">×</button><small>Drive to</small><b id="previewName"></b><div><strong id="previewEta"></strong><span id="previewTime"></span><span id="previewDist"></span></div><div id="routeOptions" class="route-options"></div><button id="startNav">Start</button></div>
 <div id="turnCard" class="turn-card"><div class="drive-maneuver"><i id="turnIcon" aria-hidden="true">↑</i><div class="drive-instruction"><div class="drive-distance"><strong id="turnDist"></strong><span id="turnRoad" class="road-chip" hidden></span></div><b id="turnText"></b></div></div><div class="drive-next" id="nextRow" hidden><span id="nextIcon" aria-hidden="true">↑</span><span class="road-chip" id="nextRoad" hidden></span><small id="turnNext"></small></div></div>
-<div id="navBottom" class="nav-bottom"><div class="drive-trip"><div class="drive-arrival"><small>Arrival</small><b id="eta"></b></div><div class="drive-stats"><span id="timeLeft"></span><span id="distLeft"></span></div></div><div class="drive-actions"><button id="endNav" aria-label="End navigation">End</button><button id="overviewNav" aria-label="Route overview">Overview</button><button id="navAI" aria-label="Ask AI">✦ AI</button></div></div><div id="speedGauge" class="drive-speed" aria-label="GPS speed"><strong id="speedValue">—</strong><small>mph</small><span id="mappedLimit" hidden aria-label="Mapped speed limit"><b id="mappedLimitValue"></b><small>Map limit</small></span></div><button id="voiceNav" class="drive-voice" aria-label="Mute spoken directions" aria-pressed="true">Voice on</button><div id="currentRoad" class="drive-street" hidden></div>
+<div id="navBottom" class="nav-bottom"><div class="drive-trip"><div class="drive-arrival"><small>Arrival</small><b id="eta"></b></div><div class="drive-stats"><span id="timeLeft"></span><span id="distLeft"></span></div></div><div class="drive-actions"><button id="endNav" aria-label="End navigation">End</button><button id="overviewNav" aria-label="Route overview">Overview</button><button id="shortcutNav" aria-label="Check alternative routes">Routes</button><button id="navAI" aria-label="Ask AI">✦ AI</button></div></div><div id="speedGauge" class="drive-speed" aria-label="GPS speed"><div class="drive-speed-reading"><strong id="speedValue">—</strong><small>mph</small></div><span id="mappedLimit" hidden aria-label="Mapped speed limit"><b id="mappedLimitValue"></b><small>Map limit</small></span></div><button id="voiceNav" class="drive-voice" aria-label="Mute spoken directions" aria-pressed="true">Voice on</button><div id="currentRoad" class="drive-street" hidden></div>
+<button id="driveMore" class="drive-more" aria-label="Driving settings" aria-expanded="false">•••</button>
+<section id="driveTools" class="drive-tools" hidden aria-label="Driving controls"><div class="drive-panel-head"><b>Driving controls</b><button id="closeDriveTools" aria-label="Close driving controls">×</button></div><button id="driveTraffic">Traffic</button><button id="driveCameras">Camera warnings</button><button id="driveTheme">Map appearance</button><button id="drivePerspective">Perspective: tilted</button><button id="driveCompass">Orientation: heading up</button><button id="driveMonitor">Traffic checks: on</button></section>
+<section id="driveRoutes" class="drive-tools drive-route-panel" hidden aria-label="Alternative routes"><div class="drive-panel-head"><b>Alternative routes</b><button id="closeDriveRoutes" aria-label="Close alternative routes">×</button></div><p id="driveRouteStatus" role="status"></p><div id="driveRouteOptions"></div></section>
 <button id="recenterNav" class="recenter-nav">➤ Re-centre</button><div id="trafficOffer" class="traffic-offer" role="status"><span id="trafficOfferText"></span><button id="acceptShortcut">Switch</button><button id="dismissShortcut" aria-label="Dismiss">×</button></div>`);
 const $=s=>document.querySelector(s), sugg=$('#navSuggest');
 const rad=x=>x*Math.PI/180, esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -48,14 +51,15 @@ function setTurnMarker(i,meters){
  clearTurnMarker();const el=document.createElement('div');el.className='drive-turn-pin';el.textContent=icon(i.maneuver);const ref=roadNumber(i);if(ref){const sign=document.createElement('span');sign.className='road-chip';setRoadChip(sign,ref);el.append(sign)}el.setAttribute('aria-label',instructionText(i));
  turnMark=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat([i.point.longitude,i.point.latitude]).addTo(map);turnMarkerKey=k;
 }
-function markerEl(){let e=document.createElement('div');e.className='nav-pos';e.innerHTML='<div class="nav-cone"></div><div class="nav-dot"></div>';return e}
-function paintPos(){if(!pos)return;if(!pmark)pmark=new maplibregl.Marker({element:markerEl(),rotationAlignment:'map',pitchAlignment:'viewport'}).setLngLat([pos.lng,pos.lat]).addTo(map);if(pos.accuracy<=100)pmark.setLngLat([pos.lng,pos.lat]);if(typeof pmark.setRotation==='function')pmark.setRotation(head);}
+function markerEl(){let e=document.createElement('div');e.className='nav-pos';e.innerHTML='<div class="drive-arrow"><span></span></div>';return e}
+function paintPos(){if(!pos)return;try{if(typeof userNavMarker!=='undefined'&&userNavMarker)userNavMarker.getElement().classList.add('legacy-location-dot')}catch(_){};if(!pmark)pmark=new maplibregl.Marker({element:markerEl(),rotationAlignment:'map',pitchAlignment:'viewport'}).setLngLat([pos.lng,pos.lat]).addTo(map);if(pos.accuracy<=100)pmark.setLngLat([pos.lng,pos.lat]);if(typeof pmark.setRotation==='function')pmark.setRotation(head);}
 function follow(force=true,pr=null,meters=Infinity){
  if(!pos||pos.accuracy>100)return;
  overview=false;$('#recenterNav').classList.remove('show');
  const now=Date.now(),speed=finite(pos.speed)?pos.speed:0,routeHead=routeHeading(pr||progress());
  let target=finite(head)?head:0;
  if(speed<2&&routeHead!==null)target=routeHead;
+ if(northUp)target=0;
  if(cameraBearing!==null)target=cameraBearing+turnAngle(cameraBearing,target);
  let desired=meters<120?18:meters<350?17.5:clamp(18-speed*.065,15.7,17.7);
  if(!force&&cameraPos&&now-cameraAt<350)return;
@@ -65,8 +69,8 @@ function follow(force=true,pr=null,meters=Infinity){
  if(speed<2&&routeHead!==null&&pmark?.setRotation)pmark.setRotation(routeHead);
  cameraZoom=force||cameraZoom===null?desired:cameraZoom+(desired-cameraZoom)*.35;
  cameraAt=now;cameraPos={lng:pos.lng,lat:pos.lat};
- const h=window.innerHeight||740,offset=Math.round(clamp(h*.19,95,165));
- map.easeTo({center:[pos.lng,pos.lat],offset:[0,offset],bearing:cameraBearing,pitch:meters<120?48:56,zoom:cameraZoom,duration:force?850:Math.round(clamp(now-(previousFix?.at||now-700),500,950)),easing:t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2});
+ const h=map.getCanvas?.()?.clientHeight||window.innerHeight||740,offset=Math.round(clamp(h*.13,45,110));
+ map.easeTo({center:[pos.lng,pos.lat],offset:[0,offset],bearing:cameraBearing,pitch:flatView?0:meters<120?52:62,zoom:cameraZoom,duration:force?850:Math.round(clamp(now-(previousFix?.at||now-700),500,950)),easing:t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2});
 }
 function gps(p){
  const c=p.coords;if(!finite(c.longitude)||!finite(c.latitude))return;
@@ -197,8 +201,8 @@ function guidance(){
  return {progress:pr,meters};
 }
 async function reroute(){if(!dest||busy||Date.now()-lastReroute<30000||!pos||pos.accuracy>70)return;let p=progress();if(p.d<Math.max(65,pos.accuracy*1.5))return;lastReroute=Date.now();const version=epoch,origin={...pos},target={...dest};busy=true;try{const routes=await requestRoutes(origin,target);if(version!==epoch||!active)return;setChoices(routes,origin,null);rt=choices[0];lastTraffic=Date.now();hideOffer();draw(false);guidance()}catch(e){showError(e)}finally{busy=false}}
-function start(){if(!rt)return false;window.IntoneSpeedCameras?.reset();active=true;lastTraffic=Date.now();resetCamera();clearVoice();$('#routePreview').classList.remove('show');$('#turnCard').classList.add('show');$('#navBottom').classList.add('show');document.body.classList.add('navigating');updateSpeed();const g=guidance();cameraUpdate(g?.progress);follow(true,g?.progress,g?.meters);return true}
-function end(){if($('#mappedLimit'))$('#mappedLimit').hidden=true;$('#speedGauge')?.classList.remove('over-limit');window.IntoneSpeedCameras?.reset();epoch++;clearTurnMarker();clearVoice();resetCamera();$('#currentRoad').hidden=true;active=false;overview=false;rt=dest=null;choices=[];choiceOrigin=null;baseline=null;navName='';hideOffer();$('#routePreview').classList.remove('show');$('#turnCard').classList.remove('show');$('#navBottom').classList.remove('show');$('#recenterNav').classList.remove('show');document.body.classList.remove('navigating');try{if(map.getLayer('nav-route'))map.removeLayer('nav-route');if(map.getLayer('nav-route-outline'))map.removeLayer('nav-route-outline');if(map.getSource('nav-route'))map.removeSource('nav-route')}catch(e){}dmark?.remove();dmark=null}
+function start(){if(!rt)return false;closeDrivePanels();paintPos();window.IntoneSpeedCameras?.reset();active=true;lastTraffic=Date.now();resetCamera();clearVoice();$('#routePreview').classList.remove('show');$('#turnCard').classList.add('show');$('#navBottom').classList.add('show');document.body.classList.add('navigating');updateSpeed();const g=guidance();cameraUpdate(g?.progress);follow(true,g?.progress,g?.meters);return true}
+function end(){closeDrivePanels();if($('#mappedLimit'))$('#mappedLimit').hidden=true;$('#speedGauge')?.classList.remove('over-limit');window.IntoneSpeedCameras?.reset();epoch++;clearTurnMarker();clearVoice();resetCamera();$('#currentRoad').hidden=true;active=false;overview=false;rt=dest=null;choices=[];choiceOrigin=null;baseline=null;navName='';hideOffer();$('#routePreview').classList.remove('show');$('#turnCard').classList.remove('show');$('#navBottom').classList.remove('show');$('#recenterNav').classList.remove('show');document.body.classList.remove('navigating');try{if(map.getLayer('nav-route'))map.removeLayer('nav-route');if(map.getLayer('nav-route-outline'))map.removeLayer('nav-route-outline');if(map.getSource('nav-route'))map.removeSource('nav-route')}catch(e){}dmark?.remove();dmark=null}
 function overviewRoute(){if(!rt)return;overview=true;resetCamera();let c=pts(),b=c.reduce((x,p)=>x.extend(p),new maplibregl.LngLatBounds(c[0],c[0]));map.fitBounds(b,{padding:{top:150,bottom:190,left:45,right:45},maxZoom:16,duration:700});$('#recenterNav').classList.add('show')}
 if(search){search.placeholder='Where to? Postcode, address or place';search.autocomplete='off';search.closest('.search')?.classList.add('nav-search-visible');search.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(typeahead,170)});search.addEventListener('keydown',async e=>{if(e.key==='Enter'){e.preventDefault();e.stopImmediatePropagation();try{let a=await find(search.value,1);if(a[0])await choose(a[0])}catch(x){showError(x)}}},true)}
 $('#startNav').onclick=start;$('#endNav').onclick=end;$('#closePreview').onclick=end;$('#overviewNav').onclick=overviewRoute;$('#recenterNav').onclick=()=>{const g=guidance();follow(true,g?.progress,g?.meters)};$('#voiceNav').onclick=()=>{voiceEnabled=!voiceEnabled;$('#voiceNav').textContent=voiceEnabled?'Voice on':'Voice off';$('#voiceNav').setAttribute('aria-pressed',String(voiceEnabled));$('#voiceNav').setAttribute('aria-label',voiceEnabled?'Mute spoken directions':'Enable spoken directions');if(!voiceEnabled&&voiceUtterance){window.speechSynthesis?.cancel();voiceUtterance=null}};$('#navAI').onclick=()=>window.UKMapAI?.start();$('#acceptShortcut').onclick=()=>selectOption(1).catch(showError);$('#dismissShortcut').onclick=hideOffer;
@@ -206,6 +210,50 @@ document.addEventListener('click',e=>{if(!e.target.closest('.search')&&!e.target
 document.addEventListener('click',async()=>{try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function')await DeviceOrientationEvent.requestPermission()}catch(e){}},{once:true});
 function orient(e){if(active)return;const h=Number.isFinite(e.webkitCompassHeading)?e.webkitCompassHeading:Number.isFinite(e.alpha)?(360-e.alpha)%360:null;if(h!==null){head=h;try{paintPos()}catch(_){}}}
 if(typeof map!=='undefined'&&map?.on){map.on('dragstart',e=>{if(active&&e.originalEvent){overview=true;resetCamera();$('#recenterNav').classList.add('show')}});}
+function closeDrivePanels(){
+ $('#driveTools').hidden=true;$('#driveRoutes').hidden=true;$('#driveMore').setAttribute('aria-expanded','false');
+}
+function syncDriveTools(){
+ const traffic=$('[data-layer="traffic"]'),cameras=$('[data-layer="speed"]');
+ $('#driveTraffic').textContent='Traffic: '+(traffic?.classList.contains('on')?'on':'off');
+ $('#driveTraffic').setAttribute('aria-pressed',String(!!traffic?.classList.contains('on')));
+ $('#driveCameras').textContent='Camera warnings: '+(cameras?.classList.contains('on')?'on':'off');
+ $('#driveCameras').setAttribute('aria-pressed',String(!!cameras?.classList.contains('on')));
+ $('#driveTheme').textContent='Appearance: '+($('#themeToggle')?.textContent||'Auto');
+ $('#drivePerspective').textContent='Perspective: '+(flatView?'flat':'tilted');
+ $('#driveCompass').textContent='Orientation: '+(northUp?'north up':'heading up');
+ $('#driveMonitor').textContent='Traffic checks: '+(monitor?'on':'off');
+ $('#driveMonitor').setAttribute('aria-pressed',String(monitor));
+}
+function resumeCamera(){resetCamera();const g=guidance();follow(true,g?.progress,g?.meters)}
+$('#driveMore').onclick=()=>{const open=$('#driveTools').hidden;closeDrivePanels();if(open){syncDriveTools();$('#driveTools').hidden=false;$('#driveMore').setAttribute('aria-expanded','true')}};
+$('#closeDriveTools').onclick=closeDrivePanels;$('#closeDriveRoutes').onclick=closeDrivePanels;
+$('#driveTraffic').onclick=()=>{$('[data-layer="traffic"]')?.click();syncDriveTools()};
+$('#driveCameras').onclick=()=>{$('[data-layer="speed"]')?.click();syncDriveTools()};
+$('#driveTheme').onclick=()=>{$('#themeToggle')?.click();syncDriveTools()};
+$('#drivePerspective').onclick=()=>{flatView=!flatView;syncDriveTools();closeDrivePanels();resumeCamera()};
+$('#driveCompass').onclick=()=>{northUp=!northUp;syncDriveTools();closeDrivePanels();resumeCamera()};
+$('#driveMonitor').onclick=()=>{monitor=!monitor;if(!monitor)hideOffer();syncDriveTools()};
+$('.right')?.append($('#driveMore'));
+const locate=$('#locate'),oldLocate=locate?.onclick;
+if(locate)locate.onclick=e=>{if(active){closeDrivePanels();getPos().then(()=>resumeCamera()).catch(showError)}else oldLocate?.call(locate,e)};
+$('#shortcutNav').onclick=async()=>{
+ if(!active||$('#shortcutNav').disabled)return;
+ closeDrivePanels();const panel=$('#driveRoutes'),status=$('#driveRouteStatus'),options=$('#driveRouteOptions');
+ panel.hidden=false;options.replaceChildren();status.textContent='Checking live traffic…';$('#shortcutNav').disabled=true;
+ try{
+   const result=await compare();if(!active||panel.hidden)return;
+   const checked=choiceAt;
+   status.textContent=result.currentRouteCompared?'Compare updated routes before switching.':'Fresh route estimates; time saved is not verified.';
+   for(const route of result.options){
+      const b=document.createElement('button');b.type='button';
+      b.textContent=(route.option===1?'Fastest · ':'Route '+route.option+' · ')+route.minutes+' min · '+route.miles+' mi'+(route.savingSeconds>=120?' · saves ~'+Math.round(route.savingSeconds/60)+' min':'');
+      b.onclick=async()=>{try{if(checked!==choiceAt)throw Error('Routes changed. Check again.');await selectOption(route.option);closeDrivePanels();resumeCamera()}catch(e){status.textContent=e.message;options.replaceChildren()}};
+      options.append(b);
+   }
+ }catch(e){status.textContent=e.message||'Route check unavailable.'}
+ finally{$('#shortcutNav').disabled=false}
+};
 window.IntoneNavigation={
  async navigate(destination){const q=String(destination||'').trim().slice(0,180);if(!q)throw Error('Give a destination first.');const hits=await find(q,1);if(!hits[0])throw Error('No UK destination found.');return choose(hits[0]);},
  async search(query){const q=String(query||'').trim().slice(0,180);if(!q)throw Error('Give a place name.');const hits=await find(q,5);return hits.map(x=>({name:x.poi?.name||x.address?.freeformAddress,address:x.address?.freeformAddress,position:x.position}));},
