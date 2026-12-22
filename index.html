@@ -26,10 +26,11 @@ function direction(v){const s=String(v??'').trim();if(/^\d{1,3}(?:\.\d+)?$/.test
 function normalize(j){if(!Array.isArray(j?.elements)||j.remark)throw Error('Incomplete camera response');const found=new Map();for(const x of j.elements){if(x.type!=='node'||x.tags?.highway!=='speed_camera'||!finite(x.lat)||!finite(x.lon)||x.lat<49||x.lat>61||x.lon< -9||x.lon>3||!Number.isSafeInteger(x.id))continue;found.set(x.id,{id:x.id,lat:x.lat,lng:x.lon,mph:speed(x.tags.maxspeed),direction:direction(x.tags.direction)})}if(!found.size||found.size>20000)throw Error('Unexpected camera dataset');return [...found.values()]}
 function cacheRead(){try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(!v||!finite(v.stamp)||v.stamp>Date.now()||Date.now()-v.stamp>MAX_AGE||!Array.isArray(v.data)||!v.data.length||v.data.length>20000)return;data=v.data.filter(x=>Number.isSafeInteger(x.id)&&finite(x.lat)&&finite(x.lng)&&x.lat>=49&&x.lat<=61&&x.lng>=-9&&x.lng<=3).map(x=>({id:x.id,lat:x.lat,lng:x.lng,mph:finite(x.mph)&&x.mph>0&&x.mph<=100?x.mph:null,direction:finite(x.direction)&&x.direction>=0&&x.direction<360?x.direction:null}));if(data.length){stamp=v.stamp;state='cached'}}catch(_){}}
 function report(){if(!info)return;const a=document.createElement('b'),b=document.createElement('span');a.textContent='Speed cameras';b.textContent=!enabled?'Camera layer and warnings off.':data.length?data.length+' community-mapped UK cameras · '+(state==='error'?'cached; update unavailable': 'updated '+new Date(stamp).toLocaleDateString('en-GB'))+' · © OpenStreetMap contributors · coverage incomplete.':state==='error'?'Camera data unavailable. Follow posted speed limits.':'Loading public UK camera data…';info.replaceChildren(a,b)}
+function describeButton(){button.dataset.cameraCount=String(data.length);button.dataset.cameraState=state;button.title=data.length?data.length+' mapped cameras; coverage incomplete':state==='error'?'Camera data unavailable':'Loading mapped cameras';}
 function status(){return {enabled,dataStatus:data.length?(state==='error'?'cached data; refresh unavailable':'OpenStreetMap community camera data'):(state==='error'?'camera data unavailable':'camera data loading'),count:data.length,updatedAt:stamp?new Date(stamp).toISOString():null,note:'Fixed mapped cameras only; not complete or live enforcement information.'}}
 function render(){
- if(typeof map==='undefined'||!map.isStyleLoaded?.())return;
  try{
+ if(typeof map==='undefined'||!map.isStyleLoaded?.())return;
  const features=enabled?data.map(c=>({type:'Feature',geometry:{type:'Point',coordinates:[c.lng,c.lat]},properties:{id:c.id,label:c.mph?String(c.mph):'',mph:c.mph??0}})):[];
  const geo={type:'FeatureCollection',features};
  if(map.getSource(SOURCE))map.getSource(SOURCE).setData(geo);else map.addSource(SOURCE,{type:'geojson',data:geo,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'});
@@ -45,11 +46,11 @@ function render(){
 }
 async function refresh(){
  if(!enabled||pending||Date.now()<retryAt||(stamp&&Date.now()-stamp<DAY))return pending;
- state=data.length?'cached':'loading';
+ state=data.length?'cached':'loading';describeButton();
  pending=(async()=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),45000);
  try{const response=await fetch(API,{method:'POST',body:new URLSearchParams({data:QUERY}),signal:controller.signal,credentials:'omit',referrerPolicy:'origin'});if(!response.ok)throw Error('Camera API '+response.status);const fresh=normalize(await response.json());data=fresh;stamp=Date.now();state='ready';try{localStorage.setItem(KEY,JSON.stringify({stamp,data}))}catch(_){} }
  catch(_){state='error';retryAt=Date.now()+30*60e3;}
- finally{clearTimeout(timer);pending=null;render();if(info?.querySelector('b')?.textContent==='Speed cameras')report();}
+ finally{clearTimeout(timer);pending=null;describeButton();render();if(info?.querySelector('b')?.textContent==='Speed cameras')report();}
  })();return pending
 }
 function setEnabled(value){enabled=!!value;button.classList.toggle('on',enabled);button.setAttribute('aria-pressed',String(enabled));if(!enabled)banner.hidden=true;render();report();if(enabled)refresh();return status()}
@@ -74,8 +75,8 @@ function update(pos,pr,ref,coords,speak){
 function reset(){banner.hidden=true;routeRef=null;segments=[];warned.clear();lastAlertAt=0;}
 button.onclick=()=>setEnabled(!enabled);
 button.classList.add('on');button.setAttribute('aria-pressed','true');button.setAttribute('aria-label','Mapped speed cameras and warnings');
-if(typeof map!=='undefined'){map.on('load',render);map.on('style.load',render);map.on('idle',()=>{if(!map.getSource(SOURCE))render()});}
-cacheRead();render();refresh();setInterval(()=>{if(enabled){if(stamp&&Date.now()-stamp>MAX_AGE){data=[];stamp=0;render()}refresh()}},60000);
+try{if(typeof map!=='undefined'){map.on('load',render);map.on('style.load',render);map.on('idle',()=>{if(!map.getSource(SOURCE))render()});}}catch(_){}
+cacheRead();describeButton();render();refresh();setInterval(()=>{if(enabled){if(stamp&&Date.now()-stamp>MAX_AGE){data=[];stamp=0;render()}refresh()}},60000);
 window.IntoneSpeedCameras={update,reset,setEnabled,status};
 })();
 
