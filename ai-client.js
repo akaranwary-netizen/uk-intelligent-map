@@ -219,19 +219,17 @@
       const wanted=args.enabled!==false;if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
     }
     if(name==='set_mode'){
-      if(window.IntoneGlobal?.isOpen())window.IntoneGlobal.close();
       const mode=args.mode==='3d'?'3d':'nav',b=$(`.mode[data-mode="${mode}"]`);
       if(b&&!b.classList.contains('active'))b.click();return {ok:!!b};
     }
     if(name==='locate')return nav?await nav.location():{ok:false,error:'Location unavailable'};
-    if(name==='zoom'){if(window.IntoneGlobal?.isOpen())return window.IntoneGlobal.control({action:args.direction==='out'?'zoom_out':'zoom_in'});(args.direction==='out'?$('#zoomOut'):$('#zoomIn'))?.click();return {ok:true}}
+    if(name==='zoom'){(args.direction==='out'?$('#zoomOut'):$('#zoomIn'))?.click();return {ok:true}}
     if(name==='search_place'){
-      if(window.IntoneGlobal?.isOpen())return window.IntoneGlobal.control({action:'focus',place:args.query});
       const results=nav?await nav.search(args.query):[];if(!results.length)return {ok:false,error:'No matching place'};
       const h=results[0];if(typeof map!=='undefined'&&h.position)map.flyTo({center:[h.position.lon,h.position.lat],zoom:13.5,duration:1000});
       return {ok:true,results:results.map(({name,address})=>({name,address})),shown:h.name};
     }
-    if(name==='navigate'){if(window.IntoneGlobal?.isOpen())window.IntoneGlobal.close();return nav?await nav.navigate(args.destination):{ok:false,error:'Navigation unavailable'};}
+    if(name==='navigate')return nav?await nav.navigate(args.destination):{ok:false,error:'Navigation unavailable'};
     return {ok:false};
   }
 
