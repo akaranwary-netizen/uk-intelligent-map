@@ -1,7 +1,6 @@
 (()=>{
   if(typeof map==='undefined')return;
   let driveVisibility=new Map();
-  const key=window.APP_CONFIG?.TOMTOM_API_KEY||'';
   const palettes={
     day:{land:'#e9e9e2',urban:'#dfdfd8',water:'#a8cbdc',park:'#bfd6b6',forest:'#b2cba9',building:'#c6c5bd',extrusion:'#d0cec6',road:'#ffffff',major:'#f9f0d8',motorway:'#f6d79d',casing:'#c3c5bd',rail:'#8b918a',text:'#263b44',muted:'#52636b',halo:'#f5f5ee',shade:'#67756c'},
     night:{land:'#18252d',urban:'#202d36',water:'#122a3b',park:'#253c34',forest:'#21372f',building:'#35444e',extrusion:'#455763',road:'#4a5965',major:'#697785',motorway:'#7e8a9a',casing:'#263541',rail:'#63717a',text:'#e1e8ee',muted:'#aabac6',halo:'#19272f',shade:'#101c24'}
@@ -86,17 +85,5 @@
   setInterval(()=>apply(),60000);
   map.on('style.load',styleReady);
   if(map.isStyleLoaded())styleReady();
-  // Keep the existing TomTom base service, with the existing OpenFreeMap fallback.
-  // Never replace a style after the driver has begun a destination search.
-  if(key)(async()=>{
-    try{
-      const url='https://api.tomtom.com/maps/orbis/assets/styles/0.*/style?apiVersion=1&map=basic_street-dark-driving&hillshade=hillshade_dark&key='+encodeURIComponent(key);
-      const r=await fetch(url,{signal:AbortSignal.timeout?AbortSignal.timeout(10000):undefined});
-      if(!r.ok)throw Error('Map style '+r.status);
-      const style=await r.json();
-      if(map.getLayer('nav-route')||document.body.classList.contains('navigating')||document.querySelector('#search')?.value.trim())return;
-      // Keep original vector source attributes, geometry, label and zoom rules.
-      ready=false;map.setStyle(style,{diff:false});
-    }catch(e){console.warn('Keeping fallback map:',e.message);if(map.isStyleLoaded())styleReady();}
-  })();
+  // Free OpenFreeMap base; traffic remains a separate secure provider overlay.
 })();
