@@ -136,6 +136,30 @@ async function upstream(name,url,options={},cacheFor=0,kind='json'){
  }catch(_){return {status:502,error:'Provider unavailable or timed out.'}}finally{b.active--;if(cacheFor)inflight.delete(cacheKey)}})();
  if(cacheFor)inflight.set(cacheKey,promise);return await promise;
 }
+// Shared national fixed-camera feed; no user GPS coordinates leave INTONE for this request.
+const CAMERA_QUERY='[out:json][timeout:35];area["ISO3166-1"="GB"]["boundary"="administrative"]["admin_level"="2"]->.uk;node["highway"="speed_camera"](area.uk);out body;';
+let cameraCache=null,cameraPending=null,cameraRetryAt=0;
+async function cameraFeed(req,res){
+ if(req.method!=='GET')return json(res,405,{error:'Use GET.'});
+ if(!sameSite(req))return json(res,403,{error:'Open INTONE Map.'});
+ const now=Date.now(),maxAge=7*86400000;
+ if(cameraCache&&now-cameraCache.fetchedAt<86400000)return json(res,200,{...cameraCache,stale:false});
+ if(!cameraPending&&now>=cameraRetryAt){
+  cameraPending=(async()=>{try{
+   const url=new URL('https://overpass.private.coffee/api/interpreter');url.searchParams.set('data',CAMERA_QUERY);
+   const response=await fetch(url,{headers:{'Accept':'application/json','User-Agent':'INTONE Map/1.0 (https://uk-intelligent-mapai.onrender.com/)'},redirect:'error',signal:AbortSignal.timeout(42000)});
+   if(!response.ok)throw Error('Camera feed HTTP '+response.status);
+   const payload=await response.json();if(payload.remark||!Array.isArray(payload.elements))throw Error('Incomplete camera feed');
+   const elements=payload.elements.filter(x=>x.type==='node'&&x.tags?.highway==='speed_camera'&&Number.isSafeInteger(x.id)&&Number.isFinite(x.lat)&&Number.isFinite(x.lon)&&x.lat>=49&&x.lat<=61&&x.lon>=-9&&x.lon<=3).map(x=>({type:'node',id:x.id,lat:x.lat,lon:x.lon,tags:{highway:'speed_camera',maxspeed:typeof x.tags.maxspeed==='string'?x.tags.maxspeed.slice(0,40):undefined,direction:typeof x.tags.direction==='string'?x.tags.direction.slice(0,40):undefined}}));
+   if(!elements.length||elements.length>20000)throw Error('Unexpected camera feed count');
+   cameraCache={elements,fetchedAt:Date.now()};cameraRetryAt=0;
+  }catch(error){cameraRetryAt=Date.now()+1800000;console.warn('Camera API refresh failed:',error.message.slice(0,90))}finally{cameraPending=null}})();
+ }
+ if(cameraPending)await cameraPending;
+ if(cameraCache&&Date.now()-cameraCache.fetchedAt<maxAge)return json(res,200,{...cameraCache,stale:Date.now()-cameraCache.fetchedAt>=86400000});
+ return json(res,503,{error:'Mapped camera data temporarily unavailable. Follow posted speed limits.'});
+}
+
 async function providerGateway(req,res,url){
  if(!sameSite(req))return json(res,403,{error:'Open INTONE Map to use this service.'});
  const p=url.pathname,q=url.searchParams;let u,name,opts={},ttl=0,kind='json';
@@ -181,11 +205,12 @@ const mime={'.js':'application/javascript; charset=utf-8','.css':'text/css; char
 const server=http.createServer(async(req,res)=>{
   try {
     const url=new URL(req.url,'http://localhost');
+    if(url.pathname==='/api/cameras')return await cameraFeed(req,res);
     if(url.pathname.startsWith('/api/'))return await providerGateway(req,res,url);
     if(url.pathname==='/web-search')return req.method==='POST'?await webSearch(req,res):json(res,405,{error:'Use POST.'});
     if(url.pathname==='/live-token') return req.method==='POST'?await liveToken(req,res):json(res,405,{error:'Use POST to start voice.'});
     if(req.method!=='GET' && req.method!=='HEAD') return json(res,405,{error:'Method not allowed'});
-    if(url.pathname==='/health') return json(res,200,{ok:true,geminiConfigured:!!key,model,voiceProtocol:'v1beta',release:'intone-secure-drive-1',searchModel:'gemini-2.5-flash-lite',searchEnabled});
+    if(url.pathname==='/health') return json(res,200,{ok:true,geminiConfigured:!!key,model,voiceProtocol:'v1beta',release:'intone-secure-drive-2',searchModel:'gemini-2.5-flash-lite',searchEnabled});
     if(url.pathname==='/config.js'){
       const config={tomtomConfigured:!!process.env.TOMTOM_API_KEY,airlabsConfigured:!!process.env.AIRLABS_API_KEY};
       res.writeHead(200,{'Content-Type':mime['.js'],'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
