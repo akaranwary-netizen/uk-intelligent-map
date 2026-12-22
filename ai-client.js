@@ -215,7 +215,7 @@
     }
     if(name==='set_layer'){
       const b=$(`.layers button[data-layer="${String(args.layer||'').replace(/[^a-z]/g,'')}"]`);
-      if(!b)return {ok:false};
+      if(!b||b.disabled)return {ok:false,error:'This layer has no verified provider yet.'};
       const wanted=args.enabled!==false;if(args.layer==='speed'&&window.IntoneSpeedCameras)return {ok:true,layer:'speed',...window.IntoneSpeedCameras.setEnabled(wanted)};if(b.classList.contains('on')!==wanted)b.click();return {ok:true,layer:args.layer,enabled:wanted,dataStatus:['traffic','flights'].includes(args.layer)?'provider layer; availability depends on quota':'demo data only'};
     }
     if(name==='set_mode'){
@@ -234,8 +234,8 @@
   }
 
   async function search(q,navigate){
-    q=String(q||'').trim();const key=window.APP_CONFIG?.TOMTOM_API_KEY;if(!q||!key)return {ok:false};
-    const u=`https://api.tomtom.com/search/2/search/${encodeURIComponent(q)}.json?key=${encodeURIComponent(key)}&limit=1&countrySet=GB&language=en-GB`;
+    q=String(q||'').trim();if(!q||!window.APP_CONFIG?.tomtomConfigured)return {ok:false};
+    const u=`/api/search?q=${encodeURIComponent(q)}&limit=1`;
     const r=await fetch(u),d=await r.json(),h=d.results?.[0];if(!h?.position)return {ok:false};
     map.flyTo({center:[h.position.lon,h.position.lat],zoom:13.5,duration:1000});
     if(navigate){
