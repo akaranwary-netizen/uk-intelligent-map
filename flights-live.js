@@ -27,13 +27,13 @@
 
   let enabled=false,busy=false,timer=null,moveTimer=null;
   let selectedId=null,detailCache=new Map(),airlineCache=new Map();
-  let follow3D=false,followTimer=null,followRAF=null,lastCam=0;
+  let follow3D=false,followTimer=null,followRAF=null,lastCam=0,followEpoch=0,pollBusy=false,viewMode='behind',rangeScale=1,headingGuide=false,visual=null,lastHud=0,lastTrailKey='',cameraInputs=null,flightNotice='';
   let plane3D=null,trail3D=null,ahead3D=null;
   const items=new Map();
   const trails=new Map();
 
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const num=v=>Number.isFinite(Number(v))?Number(v):null;
+  const num=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v):null;
   const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
   const text=v=>(v===undefined||v===null||v==='')?'—':String(v);
   const fmtAlt=v=>num(v)!==null?`${Math.round(num(v)*3.28084).toLocaleString()} ft`:'—';
@@ -43,6 +43,9 @@
   const flightName=a=>String(a?.flight_iata||a?.flight_icao||a?.reg_number||a?.hex||'Unknown flight').trim();
   const idFor=a=>String(a.hex||a.flight_icao||a.flight_iata||a.reg_number||`${a.lat},${a.lng}`);
 
+  const fixTime=a=>{const n=num(a?.updated),ms=n!==null?(n>1e12?n:n*1000):Date.parse(a?.updated||'');return Number.isFinite(ms)&&ms>0&&ms<=Date.now()+60000?ms:null};
+  const merged=a=>({...detailCache.get(idFor(a)),...a});
+  const ageLabel=a=>{const t=fixTime(a);if(!t)return 'Position time unknown';let m=Math.max(0,Math.floor((Date.now()-t)/60000));return m===0?'Updated <1 min ago':m===1?'Updated 1 min ago':'Updated '+m+' min ago'+(m>=5?' · stale':'')};
   injectCSS();
 
   function injectCSS(){
@@ -64,7 +67,7 @@
       .pf-close{width:36px;height:36px;border:1px solid rgba(255,255,255,.1);background:#151b1e;color:#fff;border-radius:50%;font-size:19px}
       .pf-route{display:grid;grid-template-columns:1fr auto 1fr auto;align-items:center;gap:10px;padding:12px 14px;border-top:1px solid rgba(255,255,255,.07);border-bottom:1px solid rgba(255,255,255,.07)}
       .pf-airport strong{display:block;font-size:28px;line-height:1}.pf-airport small{display:block;color:#9faab0;font-size:10px;margin-top:5px}
-      .pf-arrow{font-size:24px;color:#d8ff2f}.pf-live{padding:7px 9px;border-radius:11px;background:#171f22;color:#9fdcff;font-size:10px;font-weight:800}
+      .pf-arrow{font-size:24px;color:#d8ff2f}.pf-live{max-width:90px;text-align:center;line-height:1.3;padding:7px 9px;border-radius:11px;background:#171f22;color:#9fdcff;font-size:10px;font-weight:800}
       .pf-tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;padding:8px 10px 0}
       .pf-tab{height:36px;border:0;border-radius:12px;background:transparent;color:#9ca6aa;font-size:11px;font-weight:800}
       .pf-tab.active{background:#1d2528;color:#fff}
@@ -85,6 +88,25 @@
       .pf3d-mini .row{display:flex;align-items:center;gap:10px}.pf3d-mini .grow{flex:1;min-width:0}.pf3d-mini b{display:block}.pf3d-mini span{display:block;color:#a2adb2;font-size:10px;margin-top:2px}
       .pf3d-mini .route{font-size:22px;font-weight:900;margin-top:9px}.pf3d-mini .statsline{display:flex;gap:12px;color:#cbd4d8;font-size:11px;margin-top:7px;flex-wrap:wrap}
       .pf3d-buttons{display:flex;gap:7px;margin-top:10px}.pf3d-buttons button{height:44px;border-radius:15px;border:1px solid rgba(255,255,255,.12);background:#18201d;color:#fff;font-weight:900}.pf3d-exit{flex:1}.pf3d-z{width:44px}
+      .pf-status{background:#253c45;color:#bae4f4}.pf-arrow{color:#79c9e6}.pf-actions .primary{background:#287ba0;color:white;border-color:#287ba0}
+      #pfSheet{max-height:calc(100dvh - 130px);overflow:auto}
+      body.flight-follow header,body.flight-follow .modes,body.flight-follow .layers,body.flight-follow footer,body.flight-follow .right,body.flight-follow .info,body.flight-follow #pfSheet{display:none!important}
+      body.flight-follow #geminiLive{top:calc(max(12px,env(safe-area-inset-top)) + 65px);bottom:auto}
+      .pf3d-top{top:max(12px,env(safe-area-inset-top));left:10px;right:10px;transform:none;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid #56717f;background:#13232edc;color:#e8f3fa;border-radius:16px;font-size:13px;pointer-events:auto}
+      .pf3d-top button,.pf3d-top select,.pf3d-zoom button{min-height:44px;border:1px solid #47616f;border-radius:10px;background:#263d4a;color:#fff;font:inherit;padding:0 9px}
+      .pf3d-top select{min-width:0;max-width:128px}
+      .pf3d-zoom{position:absolute;right:12px;top:calc(max(12px,env(safe-area-inset-top)) + 69px);display:grid;gap:6px;pointer-events:auto}
+      .pf3d-zoom button{width:44px;font-size:22px}
+      .pf3d-mini{bottom:calc(max(24px,env(safe-area-inset-bottom)) + 13px);border-radius:17px;padding:12px;background:#13232ef2;max-width:460px;margin:auto;color:#edf6fb}
+      .pf3d-mini .row{gap:8px}.pf3d-mini .pf-logo{width:38px;height:38px;font-size:20px;flex:none}
+      .pf3d-mini .route{display:flex;align-items:center;justify-content:center;gap:15px;margin:9px 0;color:#8ad6ee;font-weight:800}
+      .pf3d-mini .route span{display:inline;font:inherit;color:#edf6fb;margin:0}
+      .pf3d-mini .statsline{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center;padding:8px 0;border-top:1px solid #38515c}
+      .pf3d-mini .statsline b{font-size:15px}.pf3d-mini .statsline small{font-size:10px;color:#a9c0cc}
+      .pf3d-mini .pf-fresh{font-size:11px;color:#afc4d0;line-height:1.4;margin-top:5px}
+      .pf3d-buttons{margin-top:8px}.pf3d-buttons button{flex:1;min-height:44px;font-size:12px;background:#263d4a}
+      .pf3d-mini.collapsed .pf3d-expanded{display:none}
+      .pf3d-collapse{width:44px;height:44px;font-size:18px;border:1px solid #47616f;border-radius:10px;background:#263d4a;color:#fff;flex:none}
       @media(max-width:700px){#pfSheet{bottom:72px}.pf-grid{grid-template-columns:repeat(2,1fr)}.pf-airport strong{font-size:24px}.pf-tabs{grid-template-columns:repeat(4,1fr)}}
     `;
     document.head.appendChild(st);
@@ -150,18 +172,23 @@
     h=document.createElement('div');h.id='pf3DHUD';
     h.innerHTML=`
       <div class="pf3d-vignette"></div>
-      <div class="pf3d-top">✈ &nbsp; Following real aircraft in 3D</div>
-      <div class="pf3d-hdg"><b id="pf3DHdg">—°</b><small>HEADING</small></div>
+      <div class="pf3d-top"><b>Flight mode</b><select id="pf3DView" aria-label="Aircraft camera"><option value="behind">Behind</option><option value="side">Side</option><option value="overhead">Overhead</option><option value="forward">Forward view</option></select><button id="pf3DExit" type="button">Exit</button></div>
+      <div class="pf3d-zoom"><button id="pf3DZin" aria-label="Zoom closer" type="button">＋</button><button id="pf3DZout" aria-label="Zoom farther" type="button">−</button></div>
       <div class="pf3d-mini">
-        <div class="row"><div class="pf-logo">✈</div><div class="grow"><b id="pf3DFlight">Flight</b><span id="pf3DAircraft">Aircraft</span></div><div class="pf-status" id="pf3DStatus">en-route</div></div>
-        <div class="route"><span id="pf3DDep">?</span> &nbsp;→&nbsp; <span id="pf3DArr">?</span></div>
-        <div class="statsline"><span id="pf3DAlt">—</span><span id="pf3DSpeed">—</span><span id="pf3DReg">—</span></div>
-        <div class="pf3d-buttons"><button class="pf3d-exit" id="pf3DExit" type="button">✕ &nbsp; Exit Follow</button><button class="pf3d-z" id="pf3DZin" type="button">＋</button><button class="pf3d-z" id="pf3DZout" type="button">−</button></div>
+        <div class="row"><div class="pf-logo">✈</div><div class="grow"><b id="pf3DFlight">Flight</b><span id="pf3DAircraft">Aircraft</span></div><div class="pf-status" id="pf3DStatus">Unknown</div><button class="pf3d-collapse" id="pf3DCollapse" aria-label="Collapse flight information" aria-expanded="true" type="button">⌄</button></div>
+        <div class="pf3d-expanded"><div class="route"><span id="pf3DDep">?</span> → <span id="pf3DArr">?</span></div>
+        <div class="statsline"><div><b id="pf3DAlt">—</b><small>Altitude</small></div><div><b id="pf3DSpeed">—</b><small>Ground speed</small></div><div><b id="pf3DHdg">—</b><small>Heading</small></div></div>
+        <div class="pf-fresh" id="pf3DFresh">Waiting for position</div><div class="pf-fresh">Generic aircraft model · Blue: observed trail</div>
+        <div class="pf3d-buttons"><button id="pf3DGuide" type="button" aria-pressed="false">Heading guide: off</button><button id="pf3DAI" type="button">✦ Ask AI</button></div></div>
       </div>`;
     document.querySelector('#app').appendChild(h);
     h.querySelector('#pf3DExit').onclick=stop3DFollow;
-    h.querySelector('#pf3DZin').onclick=()=>viewer&&viewer.camera.zoomIn(550);
-    h.querySelector('#pf3DZout').onclick=()=>viewer&&viewer.camera.zoomOut(550);
+    h.querySelector('#pf3DView').onchange=e=>setView(e.target.value);
+    h.querySelector('#pf3DZin').onclick=()=>changeZoom(.75);
+    h.querySelector('#pf3DZout').onclick=()=>changeZoom(1.33);
+    h.querySelector('#pf3DCollapse').onclick=()=>collapseHUD(!h.querySelector('.pf3d-mini').classList.contains('collapsed'));
+    h.querySelector('#pf3DGuide').onclick=()=>{headingGuide=!headingGuide;syncGuide();lastTrailKey='';lastCam=0;};
+    h.querySelector('#pf3DAI').onclick=()=>{collapseHUD(true);window.UKMapAI?.start()};
     return h;
   }
 
@@ -169,14 +196,16 @@
   function more(label,value){return `<div class="pf-more-item"><small>${esc(label)}</small><b>${esc(text(value))}</b></div>`}
 
   function renderDetails(a){
-    if(!a)return;
+    if(!a||idFor(a)!==selectedId)return;
+    if(follow3D){updateHUD(a);return}
     const s=ensureSheet();
-    const d=detailCache.get(idFor(a))||a;
+    const d=merged(a);
     const airline=airlineCache.get(d.airline_iata||a.airline_iata)||{};
     s.classList.add('show');
     s.querySelector('#pfTitle').textContent=flightName(d);
     s.querySelector('#pfAirline').textContent=airline.name||d.airline_name||d.airline_iata||d.airline_icao||'Live aircraft';
-    s.querySelector('#pfStatus').textContent=(d.status||'live').replace(/_/g,' ');
+    s.querySelector('#pfStatus').textContent=(d.status||'unknown').replace(/_/g,' ');
+    s.querySelector('.pf-live').textContent=ageLabel(a);
     s.querySelector('#pfDep').textContent=d.dep_iata||d.dep_icao||'?';
     s.querySelector('#pfArr').textContent=d.arr_iata||d.arr_icao||'?';
     s.querySelector('#pfDepName').textContent=d.dep_city||d.dep_name||'Departure';
@@ -210,7 +239,7 @@
       more('Arrival gate',d.arr_gate)+more('Baggage',d.arr_baggage)+
       more('Scheduled departure',d.dep_time)+more('Actual departure',d.dep_actual||d.dep_estimated)+
       more('Scheduled arrival',d.arr_time)+more('Estimated arrival',d.arr_estimated)+
-      more('Delay',d.delayed!=null?`${d.delayed} min`:'—')+more('Updated',d.updated?new Date(Number(d.updated)*1000).toLocaleTimeString():'—');
+      more('Delay',d.delayed!=null?`${d.delayed} min`:'—')+more('Updated',fixTime(a)?new Date(fixTime(a)).toLocaleTimeString():'—');
   }
 
   function bbox(){
@@ -222,7 +251,7 @@
     if(lng==null||lat==null)return;
     const arr=trails.get(id)||[],last=arr[arr.length-1];
     if(!last||Math.abs(last.lng-lng)>.001||Math.abs(last.lat-lat)>.001){
-      arr.push({lng,lat,alt:alt||0});
+      arr.push({lng,lat,alt:num(alt)});
       if(arr.length>50)arr.shift();
       trails.set(id,arr);
     }
@@ -243,7 +272,7 @@
       x.from=[p.lng,p.lat];x.to=[lng,lat];x.animStart=now;x.animEnd=now+5000;x.data={...x.data,...a};
     }
     x.el.querySelector('svg').style.transform=`rotate(${num(a.dir)||0}deg)`;
-    pushTrail(id,lng,lat,num(a.alt)||0);
+    pushTrail(id,lng,lat,num(a.alt));
     if(selectedId===id)renderDetails(x.data);
   }
 
@@ -265,7 +294,7 @@
       const u=`${FLIGHTS}?bbox=${encodeURIComponent(bbox())}&_fields=${encodeURIComponent(fields)}`;
       const r=await fetch(u,{cache:'no-store'}),d=await r.json();
       if(!r.ok||d.error){if(r.status===429){clearInterval(timer);timer=null;}throw new Error(typeof d.error==='string'?d.error:d.error?.message||`AirLabs HTTP ${r.status}`);}
-      const rows=Array.isArray(d.response)?d.response:[],seen=new Set();
+      if(!enabled||follow3D)return;const rows=Array.isArray(d.response)?d.response:[],seen=new Set();
       for(const a of rows){if(num(a.lat)===null||num(a.lng)===null)continue;seen.add(idFor(a));upsert(a)}
       for(const [id,x] of items)if(!seen.has(id)&&id!==selectedId){x.marker.remove();items.delete(id)}
       if(!selectedId)info().innerHTML=`<b>✈ Live Flights</b><span>${seen.size} real aircraft · tap one for full details.</span>`;
@@ -276,7 +305,7 @@
   async function loadDetails(a,force=false){
     if(!a)return;
     const id=idFor(a);
-    if(!force&&detailCache.has(id)){renderDetails(a);return}
+    if(!force&&detailCache.has(id)){if(selectedId===id)renderDetails(items.get(id)?.data||a);return}
     let d={...a};
     try{
       const q=a.flight_iata?`flight_iata=${encodeURIComponent(a.flight_iata)}`:a.flight_icao?`flight_icao=${encodeURIComponent(a.flight_icao)}`:'';
@@ -295,10 +324,11 @@
         }catch(_){}
       }
     }catch(e){console.warn('flight details',e)}
-    renderDetails(d);
+    if(selectedId===id)renderDetails(items.get(id)?.data||a);
   }
 
   function select(id){
+    if(follow3D)return;
     if(selectedId&&items.get(selectedId))items.get(selectedId).el.classList.remove('selected');
     selectedId=id;
     const x=items.get(id);if(!x)return;
@@ -325,125 +355,176 @@
     plane3D=trail3D=ahead3D=null;
   }
 
-  function update3DEntities(x){
-    if(!viewer||viewer.isDestroyed())return;
-    const a=x.data,lat=num(a.lat),lng=num(a.lng),alt=Math.max(300,num(a.alt)||3000),hdg=num(a.dir)||0;
-    if(lat===null||lng===null)return;
-    const pos=Cesium.Cartesian3.fromDegrees(lng,lat,alt);
+  function collapseHUD(collapsed){
+    const h=ensureHUD();h.querySelector('.pf3d-mini').classList.toggle('collapsed',collapsed);
+    const b=h.querySelector('#pf3DCollapse');b.textContent=collapsed?'⌃':'⌄';b.setAttribute('aria-expanded',String(!collapsed));b.setAttribute('aria-label',collapsed?'Expand flight information':'Collapse flight information');
+  }
+  function syncGuide(){
+    const b=ensureHUD().querySelector('#pf3DGuide');b.textContent=headingGuide?'Heading guide: on':'Heading guide: off';b.setAttribute('aria-pressed',String(headingGuide));
+  }
+  function setView(mode){
+    if(!follow3D||!['behind','side','overhead','forward'].includes(mode))return {ok:false,error:'Choose a flight camera while following an aircraft.'};
+    viewMode=mode;const h=ensureHUD();h.querySelector('#pf3DView').value=mode;h.querySelector('#pf3DZin').disabled=mode==='forward';h.querySelector('#pf3DZout').disabled=mode==='forward';lastCam=0;
+    if(plane3D)plane3D.show=mode!=='forward';
+    if(visual)chaseCamera(sampleVisual(performance.now()));
+    return {ok:true,view:viewMode};
+  }
+  function changeZoom(factor){
+    if(viewMode==='forward')return;
+    rangeScale=clamp(rangeScale*factor,.45,3.5);lastCam=0;
+    if(visual)chaseCamera(sampleVisual(performance.now()));
+  }
+  const angleDiff=(a,b)=>((b-a+540)%360)-180;
+  function pose(a,previous=null){
+    const lat=num(a.lat),lng=num(a.lng),alt=num(a.alt);
+    if(lat===null||lng===null||alt===null||Math.abs(lat)>90||Math.abs(lng)>180)return null;
+    return {lat,lng,alt,hdg:num(a.dir)??previous?.hdg??0};
+  }
+  function sampleVisual(now){
+    if(!visual)return null;
+    const k=clamp((now-visual.start)/5000,0,1),t=k*k*(3-2*k),a=visual.from,b=visual.to;
+    return {lat:a.lat+(b.lat-a.lat)*t,lng:((a.lng+angleDiff(a.lng,b.lng)*t+540)%360)-180,alt:a.alt+(b.alt-a.alt)*t,hdg:(a.hdg+angleDiff(a.hdg,b.hdg)*t+360)%360};
+  }
+  function setVisual(a,immediate=false){
+    const now=performance.now(),from=sampleVisual(now),to=pose(a,from);
+    if(!to)return false;
+    visual={from:immediate||!from?to:from,to,start:now};lastCam=0;return true;
+  }
+  function update3DEntities(x,p){
+    if(!viewer||viewer.isDestroyed()||!p)return;
+    const {lat,lng,alt,hdg}=p,pos=Cesium.Cartesian3.fromDegrees(lng,lat,alt);
     const hpr=new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(hdg),0,0);
     const orientation=Cesium.Transforms.headingPitchRollQuaternion(pos,hpr);
-
     if(!plane3D){
-      plane3D=viewer.entities.add({
-        name:flightName(a),position:pos,orientation,
-        model:{uri:MODEL_URL,minimumPixelSize:96,maximumScale:2500,scale:1.35,runAnimations:true}
-      });
+      plane3D=viewer.entities.add({name:flightName(x.data),position:pos,orientation,model:{uri:MODEL_URL,minimumPixelSize:116,maximumScale:100,scale:1,runAnimations:false}});
     }else{plane3D.position=pos;plane3D.orientation=orientation}
-
-    const tr=trails.get(x.id)||[];
-    const arr=tr.flatMap(p=>[p.lng,p.lat,Math.max(300,p.alt||alt)]);
+    plane3D.show=viewMode!=='forward';
+    const tr=trails.get(x.id)||[],last=tr[tr.length-1],trailKey=JSON.stringify([tr.length,last,headingGuide,visual?.to]);
+    if(lastTrailKey===trailKey)return;
+    lastTrailKey=trailKey;
+    const arr=tr.filter(p=>num(p.alt)!==null).flatMap(p=>[p.lng,p.lat,p.alt]);
     if(arr.length>=6){
       const positions=Cesium.Cartesian3.fromDegreesArrayHeights(arr);
-      if(!trail3D)trail3D=viewer.entities.add({polyline:{positions,width:5,material:new Cesium.PolylineGlowMaterialProperty({glowPower:.25,color:Cesium.Color.DEEPSKYBLUE})}});
+      if(!trail3D)trail3D=viewer.entities.add({polyline:{positions,width:3,material:new Cesium.PolylineGlowMaterialProperty({glowPower:.15,color:Cesium.Color.DEEPSKYBLUE})}});
       else trail3D.polyline.positions=positions;
     }
-
-    const ahead=project(lat,lng,hdg,100);
-    const apos=Cesium.Cartesian3.fromDegreesArrayHeights([lng,lat,alt,ahead.lng,ahead.lat,alt]);
-    if(!ahead3D)ahead3D=viewer.entities.add({polyline:{positions:apos,width:2.5,material:new Cesium.PolylineDashMaterialProperty({color:Cesium.Color.fromCssColorString('#d8ff2f'),dashLength:18})}});
-    else ahead3D.polyline.positions=apos;
+    const a=x.data,actual=pose(a);
+    if(headingGuide&&actual&&num(a.dir)!==null){
+      const ahead=project(actual.lat,actual.lng,actual.hdg,5);
+      const apos=Cesium.Cartesian3.fromDegreesArrayHeights([actual.lng,actual.lat,actual.alt,ahead.lng,ahead.lat,actual.alt]);
+      if(!ahead3D)ahead3D=viewer.entities.add({polyline:{positions:apos,width:2,material:new Cesium.PolylineDashMaterialProperty({color:Cesium.Color.fromCssColorString('#c7dbe5'),dashLength:14})}});
+      else ahead3D.polyline.positions=apos;
+    }else if(ahead3D){viewer.entities.remove(ahead3D);ahead3D=null}
   }
-
-  function chaseCamera(x){
-    if(!viewer||viewer.isDestroyed())return;
-    const a=x.data,lat=num(a.lat),lng=num(a.lng),alt=Math.max(300,num(a.alt)||3000),hdg=num(a.dir)||0;
+  function chaseCamera(p){
+    if(!viewer||viewer.isDestroyed()||!p)return;
+    const {lat,lng,alt,hdg}=p,rad=Cesium.Math.toRadians(hdg);
     const target=Cesium.Cartesian3.fromDegrees(lng,lat,alt);
-    const transform=Cesium.Transforms.eastNorthUpToFixedFrame(target);
-    const range=3800,above=1050,rad=Cesium.Math.toRadians(hdg);
-    const offset=new Cesium.Cartesian3(-Math.sin(rad)*range,-Math.cos(rad)*range,above);
-    viewer.camera.lookAtTransform(transform,offset);
+    const transform=Cesium.Transforms.eastNorthUpToFixedFrame(target),r=rangeScale;
+    if(viewMode==='forward'){
+      const nose=project(lat,lng,hdg,.045);
+      viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
+      viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(nose.lng,nose.lat,alt+15),orientation:{heading:rad,pitch:Cesium.Math.toRadians(-10),roll:0}});
+    }else{
+      let x=-Math.sin(rad)*550*r,y=-Math.cos(rad)*550*r,z=400*r;
+      if(viewMode==='side'){x=Math.cos(rad)*650*r;y=-Math.sin(rad)*650*r;z=440*r}
+      if(viewMode==='overhead'){x=-Math.sin(rad)*45*r;y=-Math.cos(rad)*45*r;z=1150*r}
+      // Keep external viewpoints above the nearby ground, not below the aircraft.
+      viewer.camera.lookAtTransform(transform,new Cesium.Cartesian3(x,y,z));
+    }
     viewer.scene.requestRender();
   }
-
   function updateHUD(a){
-    const h=ensureHUD();h.classList.add('show');
-    const d=detailCache.get(idFor(a))||a;
-    h.querySelector('#pf3DHdg').textContent=fmtHeading(d.dir);
+    if(!follow3D||idFor(a)!==selectedId)return;
+    const h=ensureHUD();h.classList.add('show');const d=merged(a);
+    h.querySelector('#pf3DHdg').textContent=fmtHeading(a.dir);
     h.querySelector('#pf3DFlight').textContent=flightName(d);
-    h.querySelector('#pf3DAircraft').textContent=[d.model||d.aircraft_icao,d.reg_number].filter(Boolean).join(' · ')||'Live aircraft';
-    h.querySelector('#pf3DStatus').textContent=(d.status||'live').replace(/_/g,' ');
+    h.querySelector('#pf3DAircraft').textContent=[airlineCache.get(d.airline_iata)?.name||d.airline_iata,d.model||d.aircraft_icao,d.reg_number].filter(Boolean).join(' · ')||'Aircraft details unavailable';
+    h.querySelector('#pf3DStatus').textContent=(a.status||d.status||'unknown').replace(/_/g,' ');
     h.querySelector('#pf3DDep').textContent=d.dep_iata||d.dep_icao||'?';
     h.querySelector('#pf3DArr').textContent=d.arr_iata||d.arr_icao||'?';
-    h.querySelector('#pf3DAlt').textContent=fmtAlt(d.alt);
-    h.querySelector('#pf3DSpeed').textContent=fmtKts(d.speed);
-    h.querySelector('#pf3DReg').textContent=d.reg_number||'';
+    h.querySelector('#pf3DAlt').textContent=fmtAlt(a.alt);
+    h.querySelector('#pf3DSpeed').textContent=fmtKts(a.speed);
+    h.querySelector('#pf3DFresh').textContent=ageLabel(a)+(flightNotice?' · '+flightNotice:'')+(headingGuide?' · Dashed: heading only, not a flight plan':'');
   }
 
   async function pollSelected3D(){
-    if(!follow3D||!selectedId||document.hidden)return;
+    if(!follow3D||!selectedId||document.hidden||pollBusy)return;
     const x=items.get(selectedId);if(!x)return;
+    const epoch=followEpoch;pollBusy=true;
     try{
       const q=x.data.hex?`hex=${encodeURIComponent(x.data.hex)}`:x.data.flight_iata?`flight_iata=${encodeURIComponent(x.data.flight_iata)}`:`flight_icao=${encodeURIComponent(x.data.flight_icao||'')}`;
       const r=await fetch(`${FLIGHTS}?${q}&_fields=${encodeURIComponent(fields)}`,{cache:'no-store'});
-      const j=await r.json(),row=Array.isArray(j.response)?j.response[0]:null;
-      if(row&&num(row.lat)!==null&&num(row.lng)!==null){
-        x.data={...x.data,...row};
-        pushTrail(x.id,num(row.lng),num(row.lat),num(row.alt)||0);
-        updateHUD(x.data);
-      }
-    }catch(e){console.warn('3D flight refresh',e)}
+      const j=await r.json();if(!follow3D||epoch!==followEpoch||selectedId!==x.id)return;
+      if(!r.ok||j.error){if(r.status===429){clearInterval(followTimer);followTimer=null}throw Error(r.status===429?'Refresh limit reached':'Position refresh unavailable')}
+      const row=Array.isArray(j.response)?j.response.find(a=>idFor(a).toLowerCase()===x.id.toLowerCase()):null;
+      if(!row||!pose(row)){flightNotice='No newer position';updateHUD(x.data);return}
+      const oldTime=fixTime(x.data),newTime=fixTime(row);
+      if(oldTime&&(!newTime||newTime<=oldTime)){flightNotice='No newer position';updateHUD(x.data);return}
+      x.data={...x.data,...row};x.to=[num(row.lng),num(row.lat)];x.animEnd=Date.now();x.marker.setLngLat(x.to);
+      pushTrail(x.id,num(row.lng),num(row.lat),num(row.alt));
+      flightNotice='';setVisual(x.data);updateHUD(x.data);
+    }catch(e){if(follow3D&&epoch===followEpoch){flightNotice=e.message||'Refresh unavailable';updateHUD(x.data)}}finally{pollBusy=false}
   }
 
   async function start3DFollow(){
-    if(!selectedId)return;
+    if(!selectedId||follow3D||document.body.classList.contains('navigating'))return;
     const x=items.get(selectedId);if(!x)return;
-    follow3D=true;clearInterval(timer);timer=null;
-    ensureSheet().classList.remove('show');
-
+    if(!pose(x.data)){info().textContent='3D flight unavailable: altitude or position missing.';return}
+    const epoch=++followEpoch;follow3D=true;clearInterval(timer);timer=null;
+    ensureSheet().classList.remove('show');document.body.classList.add('flight-follow');
+    viewMode='behind';rangeScale=1;headingGuide=false;visual=null;lastTrailKey='';flightNotice='';
+    const h=ensureHUD();collapseHUD(false);h.querySelector('#pf3DView').value=viewMode;h.querySelector('#pf3DZin').disabled=false;h.querySelector('#pf3DZout').disabled=false;syncGuide();updateHUD(x.data);
     try{
       document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('active',b.dataset.mode==='3d'));
       await show3D();
+      if(!follow3D||epoch!==followEpoch)return;
+      if(!viewer||viewer.isDestroyed())throw Error('3D viewer unavailable');
+      const controller=viewer.scene.screenSpaceCameraController;
+      cameraInputs=controller.enableInputs;controller.enableInputs=false;
+      setVisual(x.data,true);update3DEntities(x,sampleVisual(performance.now()));chaseCamera(sampleVisual(performance.now()));
     }catch(e){
-      follow3D=false;info().innerHTML='<b>3D Follow unavailable</b><span>Could not open the 3D map.</span>';return
+      if(epoch===followEpoch){stop3DFollow();info().textContent='3D follow unavailable. You can continue using the normal flight map.'}
+      return
     }
-
-    await loadDetails(x.data);
-    updateHUD(x.data);
-    update3DEntities(x);
-    chaseCamera(x);
-
-    if(followRAF)cancelAnimationFrame(followRAF);
+    loadDetails(x.data);
     const loop=t=>{
-      if(!follow3D)return;
-      const cur=items.get(selectedId);
-      if(cur){
-        update3DEntities(cur);
-        if(t-lastCam>700){chaseCamera(cur);lastCam=t}
+      if(!follow3D||epoch!==followEpoch)return;
+      const cur=items.get(selectedId),p=sampleVisual(t);
+      if(cur&&p&&t-lastCam>=70&&(lastCam===0||lastCam<visual.start+5000)){
+        update3DEntities(cur,p);chaseCamera(p);lastCam=t;
       }
+      if(cur&&t-lastHud>5000){updateHUD(cur.data);lastHud=t}
       followRAF=requestAnimationFrame(loop);
     };
     followRAF=requestAnimationFrame(loop);
     followTimer=setInterval(pollSelected3D,REFRESH_MS);
-    setTimeout(pollSelected3D,1000);
   }
 
   function stop3DFollow(){
-    follow3D=false;
+    followEpoch++;follow3D=false;
     clearInterval(followTimer);followTimer=null;
     if(followRAF){cancelAnimationFrame(followRAF);followRAF=null}
-    remove3D();
-    ensureHUD().classList.remove('show');
-    try{if(viewer)viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY)}catch(_){}
+    remove3D();visual=null;
+    ensureHUD().classList.remove('show');document.body.classList.remove('flight-follow');
+    try{if(viewer){viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);if(cameraInputs!==null)viewer.scene.screenSpaceCameraController.enableInputs=cameraInputs}}catch(_){}
+    cameraInputs=null;
     document.querySelector('#threeMap').style.display='none';
     document.querySelector('#navMap').style.display='block';
     document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('active',b.dataset.mode==='nav'));
     const x=selectedId?items.get(selectedId):null;
     if(x){
-      const p=x.marker.getLngLat();map.jumpTo({center:[p.lng,p.lat],zoom:Math.max(map.getZoom(),9.5),pitch:35,bearing:0});
+      map.jumpTo({center:x.to,zoom:Math.max(map.getZoom(),9.5),pitch:35,bearing:0});
       renderDetails(x.data);
     }
-    if(enabled){refresh();timer=setInterval(refresh,REFRESH_MS)}
+    if(enabled){clearInterval(timer);timer=setInterval(refresh,REFRESH_MS)}
   }
+
+  window.IntoneFlight={
+    selected(){const x=selectedId?items.get(selectedId):null;if(!x)return {ok:false,error:'No aircraft selected.'};const a=x.data,d=merged(a),t=fixTime(a);return {ok:true,flight:flightName(d),airline:airlineCache.get(d.airline_iata)?.name||d.airline_iata||null,aircraft:d.model||d.aircraft_icao||null,registration:d.reg_number||null,departure:d.dep_iata||d.dep_icao||null,arrival:d.arr_iata||d.arr_icao||null,altitudeFeet:num(a.alt)===null?null:Math.round(num(a.alt)*3.28084),groundSpeedKnots:num(a.speed)===null?null:Math.round(num(a.speed)*.539957),headingDegrees:num(a.dir),status:a.status||null,reportedAt:t?new Date(t).toISOString():null,stale:t?Date.now()-t>=300000:null,following:follow3D,note:'Provider-reported data; refresh every two minutes, not exact live position.'}},
+    action(action){if(action==='exit'&&follow3D){stop3DFollow();return {ok:true,following:false}}return setView(action)},
+    isFollowing:()=>follow3D
+  };
 
   function setEnabled(on){
     enabled=on;clearInterval(timer);timer=null;
