@@ -13,13 +13,13 @@
 */
 
 (()=>{
-  const key=window.APP_CONFIG?.AIRLABS_API_KEY||'';
-  const FLIGHTS='https://airlabs.co/api/v9/flights';
-  const FLIGHT='https://airlabs.co/api/v9/flight';
-  const AIRLINES='https://airlabs.co/api/v9/airlines';
+  const key=window.APP_CONFIG?.airlabsConfigured===true;
+  const FLIGHTS='/api/air/flights';
+  const FLIGHT='/api/air/flight';
+  const AIRLINES='/api/air/airlines';
   const MODEL_URL='https://raw.githubusercontent.com/CesiumGS/cesium/main/Apps/SampleData/models/CesiumAir/Cesium_Air.glb';
 
-  const REFRESH_MS=20000;
+  const REFRESH_MS=120000;
   const fields='hex,reg_number,flight_iata,flight_icao,airline_iata,airline_icao,dep_iata,dep_icao,arr_iata,arr_icao,lat,lng,alt,dir,speed,v_speed,squawk,aircraft_icao,status,updated';
 
   const info=()=>document.querySelector('#info');
@@ -259,12 +259,12 @@
   requestAnimationFrame(animate);
 
   async function refresh(){
-    if(!enabled||busy||follow3D)return;
+    if(!enabled||busy||follow3D||document.hidden)return;
     busy=true;
     try{
-      const u=`${FLIGHTS}?bbox=${encodeURIComponent(bbox())}&_fields=${encodeURIComponent(fields)}&api_key=${encodeURIComponent(key)}`;
+      const u=`${FLIGHTS}?bbox=${encodeURIComponent(bbox())}&_fields=${encodeURIComponent(fields)}`;
       const r=await fetch(u,{cache:'no-store'}),d=await r.json();
-      if(!r.ok||d.error)throw new Error(d?.error?.message||`AirLabs HTTP ${r.status}`);
+      if(!r.ok||d.error){if(r.status===429){clearInterval(timer);timer=null;}throw new Error(typeof d.error==='string'?d.error:d.error?.message||`AirLabs HTTP ${r.status}`);}
       const rows=Array.isArray(d.response)?d.response:[],seen=new Set();
       for(const a of rows){if(num(a.lat)===null||num(a.lng)===null)continue;seen.add(idFor(a));upsert(a)}
       for(const [id,x] of items)if(!seen.has(id)&&id!==selectedId){x.marker.remove();items.delete(id)}
@@ -281,7 +281,7 @@
     try{
       const q=a.flight_iata?`flight_iata=${encodeURIComponent(a.flight_iata)}`:a.flight_icao?`flight_icao=${encodeURIComponent(a.flight_icao)}`:'';
       if(q){
-        const r=await fetch(`${FLIGHT}?${q}&api_key=${encodeURIComponent(key)}`,{cache:'no-store'});
+        const r=await fetch(`${FLIGHT}?${q}`,{cache:'no-store'});
         const j=await r.json();
         if(j.response)d={...d,...j.response};
       }
@@ -289,7 +289,7 @@
       const airlineCode=d.airline_iata||a.airline_iata;
       if(airlineCode&&!airlineCache.has(airlineCode)){
         try{
-          const ar=await fetch(`${AIRLINES}?iata_code=${encodeURIComponent(airlineCode)}&_fields=name,iata_code,icao_code,callsign,country_code&api_key=${encodeURIComponent(key)}`,{cache:'no-store'});
+          const ar=await fetch(`${AIRLINES}?iata_code=${encodeURIComponent(airlineCode)}&_fields=name,iata_code,icao_code,callsign,country_code`,{cache:'no-store'});
           const aj=await ar.json(),row=Array.isArray(aj.response)?aj.response[0]:null;
           if(row)airlineCache.set(airlineCode,row);
         }catch(_){}
@@ -380,11 +380,11 @@
   }
 
   async function pollSelected3D(){
-    if(!follow3D||!selectedId)return;
+    if(!follow3D||!selectedId||document.hidden)return;
     const x=items.get(selectedId);if(!x)return;
     try{
       const q=x.data.hex?`hex=${encodeURIComponent(x.data.hex)}`:x.data.flight_iata?`flight_iata=${encodeURIComponent(x.data.flight_iata)}`:`flight_icao=${encodeURIComponent(x.data.flight_icao||'')}`;
-      const r=await fetch(`${FLIGHTS}?${q}&_fields=${encodeURIComponent(fields)}&api_key=${encodeURIComponent(key)}`,{cache:'no-store'});
+      const r=await fetch(`${FLIGHTS}?${q}&_fields=${encodeURIComponent(fields)}`,{cache:'no-store'});
       const j=await r.json(),row=Array.isArray(j.response)?j.response[0]:null;
       if(row&&num(row.lat)!==null&&num(row.lng)!==null){
         x.data={...x.data,...row};
