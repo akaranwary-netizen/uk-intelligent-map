@@ -1,5 +1,5 @@
 (()=>{
-  const key=(window.APP_CONFIG&&window.APP_CONFIG.TOMTOM_API_KEY)||'';
+  const key=window.APP_CONFIG?.tomtomConfigured===true;
   const trafficBtn=document.querySelector('[data-layer="traffic"]');
   let wanted=true, retryTimer;
 
@@ -11,13 +11,13 @@
 
     if(!key){
       if(trafficBtn) trafficBtn.classList.remove('on');
-      if(info) info.innerHTML='<b>⚠️ Traffic key missing</b><span>Render did not inject TOMTOM_API_KEY during the build.</span>';
+      if(info) info.innerHTML='<b>⚠️ Traffic key missing</b><span>Traffic is not configured on the server.</span>';
       return;
     }
     if(!map.getSource('tomtom-live-flow')){
       map.addSource('tomtom-live-flow',{
         type:'raster',
-        tiles:[`https://api.tomtom.com/maps/orbis/traffic/flow/raster/tile/{z}/{x}/{y}?apiVersion=2&style=dark&tileSize=512&key=${encodeURIComponent(key)}`],
+        tiles:[`${location.origin}/api/traffic/{z}/{x}/{y}`],
         tileSize:512,
         attribution:'Map & traffic © TomTom'
       });
