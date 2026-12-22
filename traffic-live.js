@@ -35,6 +35,6 @@
     }
   }
   window.addEventListener('uk-map-theme-ready',installTraffic);
-  if(typeof map!=='undefined') map.on('style.load',()=>setTimeout(installTraffic,50));
+  if(typeof map!=='undefined'){map.on('load',()=>{try{if(map.getLayer('traffic'))map.removeLayer('traffic');if(map.getSource('traffic'))map.removeSource('traffic')}catch(_){}installTraffic()});map.on('style.load',()=>setTimeout(installTraffic,50));}
   setTimeout(installTraffic,1500);
 })();
