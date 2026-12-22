@@ -28,7 +28,8 @@
   let enabled=false,busy=false,timer=null,moveTimer=null;
   let selectedId=null,detailCache=new Map(),airlineCache=new Map();
   let follow3D=false,followTimer=null,followRAF=null,lastCam=0,followEpoch=0,pollBusy=false,viewMode='behind',rangeScale=1,headingGuide=false,visual=null,lastHud=0,lastTrailKey='',cameraInputs=null,flightNotice='',orbitYaw=180,orbitElevation=36,gestureCleanup=null;
-  const ESTIMATE_LIMIT=150;
+  const ESTIMATE_LIMIT=240,MAX_START_AGE=180,FIX_INTERVAL=125000;
+  let flybyAnchor=null;
   let plane3D=null,trail3D=null,ahead3D=null;
   const items=new Map();
   const trails=new Map();
@@ -56,6 +57,7 @@
     st.textContent=`
       .pf-marker{width:34px;height:34px;border:0;background:transparent;padding:0;display:grid;place-items:center;cursor:pointer;filter:drop-shadow(0 2px 4px #000a)}
       .pf-marker svg{width:29px;height:29px;display:block;transform-origin:center;transition:width .15s,height .15s}
+      .pf-marker.stale:not(.selected){opacity:.48}
       .pf-marker.selected{filter:drop-shadow(0 0 5px rgba(95,202,255,.95)) drop-shadow(0 3px 6px #000b)}
       .pf-marker.selected svg{width:36px;height:36px}
       #pfSheet{position:absolute;z-index:44;left:12px;right:12px;bottom:72px;max-width:640px;margin:auto;background:rgba(7,11,13,.94);border:1px solid rgba(124,202,240,.24);border-radius:25px;box-shadow:0 20px 48px rgba(0,0,0,.48);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px);display:none;overflow:hidden}
@@ -173,7 +175,7 @@
     h=document.createElement('div');h.id='pf3DHUD';
     h.innerHTML=`
       <div class="pf3d-vignette"></div>
-      <div class="pf3d-top"><b>Flight mode</b><select id="pf3DView" aria-label="Aircraft camera"><option value="behind">Behind</option><option value="side">Side</option><option value="overhead">Overhead</option><option value="forward">Forward view</option><option value="orbit">Free orbit</option></select><button id="pf3DExit" type="button">Exit</button></div>
+      <div class="pf3d-top"><b>Flight mode</b><select id="pf3DView" aria-label="Aircraft camera"><option value="flyby">Fly-by</option><option value="behind">Behind</option><option value="side">Side</option><option value="overhead">Overhead</option><option value="forward">Forward view</option><option value="orbit">Free orbit</option></select><button id="pf3DExit" type="button">Exit</button></div>
       <div class="pf3d-zoom"><button id="pf3DZin" aria-label="Zoom closer" type="button">＋</button><button id="pf3DZout" aria-label="Zoom farther" type="button">−</button></div>
       <div class="pf3d-mini">
         <div class="row"><div class="pf-logo">✈</div><div class="grow"><b id="pf3DFlight">Flight</b><span id="pf3DAircraft">Aircraft</span></div><div class="pf-status" id="pf3DStatus">Unknown</div><button class="pf3d-collapse" id="pf3DCollapse" aria-label="Collapse flight information" aria-expanded="true" type="button">⌄</button></div>
@@ -272,6 +274,8 @@
       const p=x.marker.getLngLat();
       x.from=[p.lng,p.lat];x.to=[lng,lat];x.animStart=now;x.animEnd=now+5000;x.data={...x.data,...a};
     }
+    const stamp=fixTime(a);x.el.classList.toggle('stale',!stamp||Date.now()-stamp>180000);
+    x.el.title=flightName(a)+' · '+ageLabel(a);
     x.el.querySelector('svg').style.transform=`rotate(${num(a.dir)||0}deg)`;
     pushTrail(id,lng,lat,num(a.alt));
     if(selectedId===id)renderDetails(x.data);
@@ -364,9 +368,9 @@
     const b=ensureHUD().querySelector('#pf3DGuide');b.textContent=headingGuide?'Heading guide: on':'Heading guide: off';b.setAttribute('aria-pressed',String(headingGuide));
   }
   function setView(mode){
-    if(!follow3D||!['behind','side','overhead','forward','orbit'].includes(mode))return {ok:false,error:'Choose a flight camera while following an aircraft.'};
+    if(!follow3D||!['flyby','behind','side','overhead','forward','orbit'].includes(mode))return {ok:false,error:'Choose a flight camera while following an aircraft.'};
     if(mode==='orbit'&&viewMode!=='orbit'){orbitYaw=viewMode==='side'?90:180;orbitElevation=viewMode==='overhead'?83:36}
-    viewMode=mode;const h=ensureHUD();h.querySelector('#pf3DView').value=mode;h.querySelector('#pf3DZin').disabled=mode==='forward';h.querySelector('#pf3DZout').disabled=mode==='forward';lastCam=0;
+    viewMode=mode;flybyAnchor=null;const h=ensureHUD();h.querySelector('#pf3DView').value=mode;h.querySelector('#pf3DZin').disabled=mode==='forward';h.querySelector('#pf3DZout').disabled=mode==='forward';lastCam=0;
     if(plane3D)plane3D.show=mode!=='forward';
     if(visual)chaseCamera(sampleVisual(performance.now()));
     return {ok:true,view:viewMode};
@@ -406,7 +410,7 @@
   }
   function changeZoom(factor){
     if(viewMode==='forward')return;
-    rangeScale=clamp(rangeScale*factor,.45,3.5);lastCam=0;
+    rangeScale=clamp(rangeScale*factor,.45,3.5);flybyAnchor=null;lastCam=0;
     if(visual)chaseCamera(sampleVisual(performance.now()));
   }
   const angleDiff=(a,b)=>((b-a+540)%360)-180;
@@ -417,7 +421,7 @@
   }
   function estimateSeconds(now){
     if(!visual?.canEstimate)return 0;
-    return clamp(visual.age+(now-visual.start)/1000,0,ESTIMATE_LIMIT);
+    return clamp(visual.age+(now-visual.start)/1000,0,visual.limit);
   }
   function sampleVisual(now){
     if(!visual)return null;
@@ -430,12 +434,12 @@
     const now=performance.now(),from=sampleVisual(now),to=pose(a,from);
     if(!to)return false;
     const speed=num(a.speed),stamp=fixTime(a),age=stamp?Math.max(0,(Date.now()-stamp)/1000):0;
-    const canEstimate=age<ESTIMATE_LIMIT&&speed!==null&&speed>=15&&speed<=1300&&num(a.dir)!==null&&to.alt>100&&!/landed|ground|cancel|arrived|scheduled/i.test(String(a.status||''));
-    visual={from:immediate||!from?to:from,to,start:now,age,speed,canEstimate};lastCam=0;return true;
+    const canEstimate=age<MAX_START_AGE&&speed!==null&&speed>=15&&speed<=1300&&num(a.dir)!==null&&to.alt>100&&!/landed|ground|cancel|arrived|scheduled/i.test(String(a.status||''));
+    visual={from:immediate||!from?to:from,to,start:now,age,speed,canEstimate,limit:Math.min(ESTIMATE_LIMIT,age+FIX_INTERVAL/1000+5)};lastCam=0;return true;
   }
   function movementLabel(now){
-    if(!visual?.canEstimate)return 'Last reported position · movement awaiting fresh data';
-    return estimateSeconds(now)>=ESTIMATE_LIMIT?'Estimated movement paused · awaiting fresh data':'Estimated movement between reports';
+    if(!visual?.canEstimate)return 'Last reported position · waiting for newer data or aircraft stationary';
+    return estimateSeconds(now)>=visual.limit?'Estimate paused · awaiting fresh data':'Estimated movement between reports';
   }
   function update3DEntities(x,p){
     if(!viewer||viewer.isDestroyed()||!p)return;
@@ -463,12 +467,26 @@
       else ahead3D.polyline.positions=apos;
     }else if(ahead3D){viewer.entities.remove(ahead3D);ahead3D=null}
   }
+  function flightDistance(a,b){
+    const rad=Math.PI/180,dl=angleDiff(a.lng,b.lng)*rad,dp=(b.lat-a.lat)*rad;
+    const q=Math.sin(dp/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dl/2)**2;
+    return 6371000*2*Math.asin(Math.sqrt(clamp(q,0,1)));
+  }
   function chaseCamera(p){
     if(!viewer||viewer.isDestroyed()||!p)return;
     const {lat,lng,alt,hdg}=p,rad=Cesium.Math.toRadians(hdg);
     const target=Cesium.Cartesian3.fromDegrees(lng,lat,alt);
     const transform=Cesium.Transforms.eastNorthUpToFixedFrame(target),r=rangeScale;
-    if(viewMode==='forward'){
+    if(viewMode==='flyby'){
+      // Keep the viewpoint fixed while the plane travels across it, then reframe.
+      if(!flybyAnchor||flightDistance(flybyAnchor,p)>600*r||Math.abs(flybyAnchor.alt-alt)>300*r){
+        flybyAnchor={...p};
+        const ahead=project(lat,lng,hdg,.18*r);
+        const focus=Cesium.Cartesian3.fromDegrees(ahead.lng,ahead.lat,alt);
+        const frame=Cesium.Transforms.eastNorthUpToFixedFrame(focus);
+        viewer.camera.lookAtTransform(frame,new Cesium.Cartesian3(Math.cos(rad)*1250*r,-Math.sin(rad)*1250*r,770*r));
+      }
+    }else if(viewMode==='forward'){
       const nose=project(lat,lng,hdg,.045);
       viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
       viewer.camera.setView({destination:Cesium.Cartesian3.fromDegrees(nose.lng,nose.lat,alt+15),orientation:{heading:rad,pitch:Cesium.Math.toRadians(-10),roll:0}});
@@ -499,6 +517,15 @@
     h.querySelector('#pf3DFresh').textContent=ageLabel(a)+' · '+movementLabel(performance.now())+(flightNotice?' · '+flightNotice:'')+(headingGuide?' · Dashed: heading only, not a flight plan':'');
   }
 
+  function schedulePoll(delay){
+    clearTimeout(followTimer);const epoch=followEpoch;
+    followTimer=setTimeout(async()=>{
+      if(epoch!==followEpoch)return;followTimer=null;
+      if(!follow3D)return;
+      await pollSelected3D();
+      if(follow3D&&epoch===followEpoch&&flightNotice!=='Refresh limit reached')schedulePoll(FIX_INTERVAL);
+    },delay);
+  }
   async function pollSelected3D(){
     if(!follow3D||!selectedId||document.hidden||pollBusy)return;
     const x=items.get(selectedId);if(!x)return;
@@ -507,11 +534,11 @@
       const q=x.data.hex?`hex=${encodeURIComponent(x.data.hex)}`:x.data.flight_iata?`flight_iata=${encodeURIComponent(x.data.flight_iata)}`:`flight_icao=${encodeURIComponent(x.data.flight_icao||'')}`;
       const r=await fetch(`${FLIGHTS}?${q}&_fields=${encodeURIComponent(fields)}`,{cache:'no-store'});
       const j=await r.json();if(!follow3D||epoch!==followEpoch||selectedId!==x.id)return;
-      if(!r.ok||j.error){if(r.status===429){clearInterval(followTimer);followTimer=null}throw Error(r.status===429?'Refresh limit reached':'Position refresh unavailable')}
+      if(!r.ok||j.error){if(r.status===429){clearTimeout(followTimer);followTimer=null}throw Error(r.status===429?'Refresh limit reached':'Position refresh unavailable')}
       const row=Array.isArray(j.response)?j.response.find(a=>idFor(a).toLowerCase()===x.id.toLowerCase()):null;
-      if(!row||!pose(row)){flightNotice='No newer position';updateHUD(x.data);return}
+      if(!row||!pose(row)){flightNotice='No newer position from provider';updateHUD(x.data);return}
       const oldTime=fixTime(x.data),newTime=fixTime(row);
-      if(oldTime&&(!newTime||newTime<=oldTime)){flightNotice='No newer position';updateHUD(x.data);return}
+      if(oldTime&&(!newTime||newTime<=oldTime)){flightNotice='No newer position from provider';updateHUD(x.data);return}
       x.data={...x.data,...row};x.to=[num(row.lng),num(row.lat)];x.animEnd=Date.now();x.marker.setLngLat(x.to);
       pushTrail(x.id,num(row.lng),num(row.lat),num(row.alt));
       flightNotice='';setVisual(x.data);updateHUD(x.data);
@@ -524,7 +551,7 @@
     if(!pose(x.data)){info().textContent='3D flight unavailable: altitude or position missing.';return}
     const epoch=++followEpoch;follow3D=true;clearInterval(timer);timer=null;
     ensureSheet().classList.remove('show');document.body.classList.add('flight-follow');
-    viewMode='behind';rangeScale=1;headingGuide=false;orbitYaw=180;orbitElevation=36;visual=null;lastTrailKey='';flightNotice='';
+    viewMode='flyby';flybyAnchor=null;rangeScale=1;headingGuide=false;orbitYaw=180;orbitElevation=36;visual=null;lastTrailKey='';flightNotice='';
     const h=ensureHUD();collapseHUD(false);h.querySelector('#pf3DView').value=viewMode;h.querySelector('#pf3DZin').disabled=false;h.querySelector('#pf3DZout').disabled=false;syncGuide();updateHUD(x.data);
     try{
       document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('active',b.dataset.mode==='3d'));
@@ -542,21 +569,23 @@
     const loop=t=>{
       if(!follow3D||epoch!==followEpoch)return;
       const cur=items.get(selectedId),p=sampleVisual(t);
-      if(cur&&p&&t-lastCam>=45&&(lastCam===0||lastCam<visual.start+5000||(visual.canEstimate&&lastCam<visual.start+(ESTIMATE_LIMIT-visual.age)*1000))){
+      if(cur&&p&&t-lastCam>=45&&(lastCam===0||lastCam<visual.start+5000||(visual.canEstimate&&lastCam<visual.start+(visual.limit-visual.age)*1000))){
         update3DEntities(cur,p);chaseCamera(p);lastCam=t;
       }
       if(cur&&t-lastHud>5000){updateHUD(cur.data);lastHud=t}
       followRAF=requestAnimationFrame(loop);
     };
     followRAF=requestAnimationFrame(loop);
-    followTimer=setInterval(pollSelected3D,REFRESH_MS);
+    // The map list can already be minutes old; don't make the user wait an extra two minutes.
+    const report=fixTime(x.data),age=report?Math.max(0,Date.now()-report):Infinity;
+    schedulePoll(age>=30000?0:Math.max(1000,FIX_INTERVAL-age));
   }
 
   function stop3DFollow(){
     followEpoch++;follow3D=false;
-    clearInterval(followTimer);followTimer=null;
+    clearTimeout(followTimer);followTimer=null;
     if(followRAF){cancelAnimationFrame(followRAF);followRAF=null}
-    gestureCleanup?.();gestureCleanup=null;remove3D();visual=null;
+    gestureCleanup?.();gestureCleanup=null;remove3D();visual=null;flybyAnchor=null;
     ensureHUD().classList.remove('show');document.body.classList.remove('flight-follow');
     try{if(viewer){viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);if(cameraInputs!==null)viewer.scene.screenSpaceCameraController.enableInputs=cameraInputs}}catch(_){}
     cameraInputs=null;
