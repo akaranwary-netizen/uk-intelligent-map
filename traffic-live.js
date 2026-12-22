@@ -1,10 +1,11 @@
 (()=>{
   const key=(window.APP_CONFIG&&window.APP_CONFIG.TOMTOM_API_KEY)||'';
   const trafficBtn=document.querySelector('[data-layer="traffic"]');
-  let wanted=true;
+  let wanted=true, retryTimer;
 
   function installTraffic(){
-    if(!window.maplibregl || typeof map==='undefined' || !map || !map.isStyleLoaded()) return setTimeout(installTraffic,250);
+    if(!window.maplibregl || typeof map==='undefined' || !map) return;
+    if(!map.isStyleLoaded()){clearTimeout(retryTimer);retryTimer=setTimeout(installTraffic,250);return;}
     try{ if(map.getLayer('traffic')) map.removeLayer('traffic'); }catch(e){}
     try{ if(map.getSource('traffic')) map.removeSource('traffic'); }catch(e){}
 
@@ -21,7 +22,7 @@
         attribution:'Map & traffic © TomTom'
       });
       map.addLayer({id:'tomtom-live-traffic',type:'raster',source:'tomtom-live-flow',
-        layout:{visibility:wanted?'visible':'none'},paint:{'raster-opacity':0.94}});
+        layout:{visibility:wanted?'visible':'none'},paint:{'raster-opacity':0.68}},map.getStyle().layers.find(l=>l.type==='symbol')?.id||(map.getLayer('nav-route-outline')?'nav-route-outline':undefined));
     }
     if(trafficBtn){
       trafficBtn.classList.toggle('on',wanted);
